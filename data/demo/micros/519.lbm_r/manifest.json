@@ -1,5 +1,6 @@
 {
  "micros": [
-  "lbm_stencil_3d lbm_stream_triad"
+  "lbm_stencil_3d",
+  "lbm_stream_triad"
  ]
 }

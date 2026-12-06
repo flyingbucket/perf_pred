@@ -1,5 +1,6 @@
 {
  "micros": [
-  "omnetpp_heap_sift omnetpp_list_churn"
+  "omnetpp_heap_sift",
+  "omnetpp_list_churn"
  ]
 }

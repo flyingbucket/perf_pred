@@ -1,5 +1,6 @@
 {
  "micros": [
-  "deepsjeng_branchy_search deepsjeng_tt_probe"
+  "deepsjeng_branchy_search",
+  "deepsjeng_tt_probe"
  ]
 }

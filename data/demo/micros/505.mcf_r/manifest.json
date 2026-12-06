@@ -1,5 +1,6 @@
 {
  "micros": [
-  "mcf_indirect_rmw mcf_pointer_chase"
+  "mcf_indirect_rmw",
+  "mcf_pointer_chase"
  ]
 }
