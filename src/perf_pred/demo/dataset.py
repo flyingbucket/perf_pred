@@ -39,14 +39,15 @@ def load_pairs(manifest: Manifest, processed_dir: Path, T: int) -> list[Pair]:
     for p in manifest.pairs:
         if p["dropped_reason"]:
             continue
-        src_df = pl.read_parquet(processed_dir / "magi_desktop" / f"{p['benchmark']}_{p['size']}.parquet")
-        dst_df = pl.read_parquet(processed_dir / "magi_tp" / f"{p['benchmark']}_{p['size']}.parquet")
-        src = to_progress(src_df.filter(pl.col("run_id").is_in(list(p["src_run_ids"].values()))), CHANNELS, T)
-        dst = to_progress(dst_df.filter(pl.col("run_id").is_in(list(p["dst_run_ids"].values()))), CHANNELS, T)
+        # primary direction: magi_tp -> magi_desktop (plan 3)
+        src_df = pl.read_parquet(processed_dir / "magi_tp" / f"{p['benchmark']}_{p['size']}.parquet")
+        dst_df = pl.read_parquet(processed_dir / "magi_desktop" / f"{p['benchmark']}_{p['size']}.parquet")
+        src = to_progress(src_df.filter(pl.col("run_id").is_in(list(p["dst_run_ids"].values()))), CHANNELS, T)
+        dst = to_progress(dst_df.filter(pl.col("run_id").is_in(list(p["src_run_ids"].values()))), CHANNELS, T)
         cond = np.concatenate(
             [
-                vector(Path("data/machines/magi_desktop/static.toml")),
                 vector(Path("data/machines/magi_tp/static.toml")),
+                vector(Path("data/machines/magi_desktop/static.toml")),
             ]
         )
         pairs.append(Pair(src=src, dst=dst, cond=cond, benchmark=p["benchmark"], size=p["size"]))

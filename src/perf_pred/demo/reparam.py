@@ -94,6 +94,7 @@ def to_progress(df: pl.DataFrame, channels: list[str], T: int) -> ProgressSeries
         "wall_total": float(tk[-1] - tk[0]),
         "T": T,
         "channels": list(channels),
+        "machine": df["machine"][0] if "machine" in df.columns else None,
     }
     return ProgressSeries(rates=rates, durations=d, i_total=i_total, coverage=coverage, meta=meta)
 

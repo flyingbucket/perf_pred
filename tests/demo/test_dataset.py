@@ -66,6 +66,16 @@ def test_cond_dim_and_input_channels():
     assert model_input(p.src).shape == (8, 128)
 
 
+def test_load_pairs_direction_tp_to_desktop():
+    from perf_pred.demo.static_feats import vector
+
+    m = build_manifest(PROCESSED)
+    p = load_pairs(m, PROCESSED, T=128)[0]
+    assert p.src.meta["machine"] == "magi_tp"
+    assert p.dst.meta["machine"] == "magi_desktop"
+    assert np.allclose(p.cond[:20], vector(Path("data/machines/magi_tp/static.toml")))
+
+
 def test_pair_mask_targets_six_channels_and_holes():
     ps = _ps(1)
     ps.coverage[CHANNELS.index("dtlb-load-misses:u"), 5] = 0.5
