@@ -20,11 +20,28 @@ def gt_fixture_with_zeros():
     return r, d
 
 
-def test_output_shapes_and_nonneg():
+def test_output_shapes_and_finite():
     m = ProgressCNN()
-    r, d = m(torch.randn(2, 8, 128), torch.randn(2, 40))
-    assert r.shape == (2, 6, 128) and d.shape == (2, 128)
-    assert (r >= 0).all() and (d > 0).all()
+    dr, dd = m(torch.randn(2, 8, 128), torch.randn(2, 40))
+    assert dr.shape == (2, 6, 128) and dd.shape == (2, 128)
+    assert torch.isfinite(dr).all() and torch.isfinite(dd).all()
+
+
+def test_zero_init_residual_equals_source():
+    from perf_pred.demo.model import reconstruct
+    from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS
+
+    m = ProgressCNN()
+    for head in (m.rate_head, m.dur_head):
+        torch.nn.init.zeros_(head.weight)
+        torch.nn.init.zeros_(head.bias)
+    x = torch.log1p(torch.rand(2, 8, 128) * 10)
+    x[:, 7] = torch.log(torch.rand(2, 128) + 0.1)
+    dr, dd = m(x, torch.randn(2, 40))
+    pr, pd = reconstruct(x, dr, dd)
+    idx = [CHANNELS.index(c) for c in TARGET_CHANNELS]
+    assert torch.allclose(pr, x[:, idx, :])
+    assert torch.allclose(pd, x[:, 7, :])
 
 
 def test_param_budget():

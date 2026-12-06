@@ -28,7 +28,7 @@ from perf_pred.demo.dataset import (
     split_by_benchmark,
 )
 from perf_pred.demo.losses import demo_loss
-from perf_pred.demo.model import ProgressCNN
+from perf_pred.demo.model import ProgressCNN, reconstruct
 from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS, build_manifest
 from perf_pred.demo.reparam import to_progress
 
@@ -74,12 +74,14 @@ def metrics(pred: Pred, gt: Pred, weight: np.ndarray) -> dict:
     c_hat, c = r_hat * d_hat * w, r * d * w
     tot = (torch.log(c_hat.sum(-1) + 1e-6) - torch.log(c.sum(-1) + 1e-6)).abs().mean()
     dw = (w.max(dim=0).values > 0).float()
-    mape = (((d_hat - d).abs() / d.clamp_min(1e-9)) * dw).sum() / dw.sum().clamp_min(1)
+    dlog = torch.sqrt((((torch.log(d_hat) - torch.log(d)) ** 2) * dw).sum() / dw.sum().clamp_min(1))
+    runtime = (torch.log((d_hat * dw).sum() + 1e-9) - torch.log((d * dw).sum() + 1e-9)).abs()
     _, _, shape = demo_loss(torch.log1p(r_hat), torch.log(d_hat), r, d, lam=0.0, weight=w)
     return {
         "log1p_rmse": float(rmse),
         "total_count_logratio": float(tot),
-        "duration_mape": float(mape),
+        "duration_log_rmse": float(dlog),
+        "runtime_logratio": float(runtime),
         "shape_kl": float(shape),
     }
 
@@ -115,7 +117,8 @@ def _tensorize(samples: list[dict]):
 def _eval_model(model, tensors, lam: float) -> float:
     x, cond, gr, gd, w = tensors
     with torch.no_grad():
-        pr, pd = model(x, cond)
+        dr, dd = model(x, cond)
+        pr, pd = reconstruct(x, dr, dd)
         total, _, _ = demo_loss(pr, pd, gr, gd, lam=lam, weight=w)
     return float(total)
 
@@ -195,7 +198,8 @@ def run(cfg: RunCfg) -> Report:
             tot = 0.0
             for i in range(0, n, cfg.batch_size):
                 idx = order[i : i + cfg.batch_size]
-                pr, pd = model(x[idx], cond[idx])
+                dr, dd = model(x[idx], cond[idx])
+                pr, pd = reconstruct(x[idx], dr, dd)
                 loss, mag, shape = demo_loss(pr, pd, gr[idx], gd[idx], lam=lam, weight=w[idx])
                 opt.zero_grad()
                 loss.backward()
@@ -217,11 +221,13 @@ def run(cfg: RunCfg) -> Report:
         acc = []
         with torch.no_grad():
             for s in te_samples:
-                pr, pd = model(
-                    torch.tensor(s["x"][None], dtype=torch.float32),
-                    torch.tensor(s["cond"][None], dtype=torch.float32),
+                xt = torch.tensor(s["x"][None], dtype=torch.float32)
+                dr, dd = model(xt, torch.tensor(s["cond"][None], dtype=torch.float32))
+                pr, pd = reconstruct(xt, dr, dd)
+                pred = Pred(
+                    rates=torch.expm1(pr[0]).clamp_min(0).numpy(),
+                    durations=torch.exp(pd[0]).numpy(),
                 )
-                pred = Pred(rates=torch.expm1(pr[0]).numpy(), durations=torch.exp(pd[0]).numpy())
                 acc.append(metrics(pred, Pred(rates=s["gt_r"], durations=s["gt_d"]), s["w"]))
         rows[f"cnn lam={lam}"] = {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
         writer.add_scalars("final/log1p_rmse", {f"lam={lam}": rows[f"cnn lam={lam}"]["log1p_rmse"]}, 0)
@@ -242,13 +248,17 @@ def run(cfg: RunCfg) -> Report:
         "",
         "## Metrics (held-out, mean over channels and directions)",
         "",
-        "| model | log1p_rmse | total_count_logratio | duration_mape | shape_kl |",
-        "|---|---|---|---|---|",
+        "| model | log1p_rmse | total_count_logratio | duration_log_rmse | runtime_logratio | shape_kl |",
+        "|---|---|---|---|---|---|",
     ]
     for name, m in rows.items():
-        lines.append(f"| {name} | {m['log1p_rmse']:.4f} | {m['total_count_logratio']:.4f} | {m['duration_mape']:.4f} | {m['shape_kl']:.4f} |")
+        lines.append(
+            f"| {name} | {m['log1p_rmse']:.4f} | {m['total_count_logratio']:.4f} | {m['duration_log_rmse']:.4f} | {m['runtime_logratio']:.4f} | {m['shape_kl']:.4f} |"
+        )
     if noise:
-        lines.append(f"| noise floor (desktop r01 vs r02) | {noise['log1p_rmse']:.4f} | {noise['total_count_logratio']:.4f} | {noise['duration_mape']:.4f} | {noise['shape_kl']:.4f} |")
+        lines.append(
+            f"| noise floor (desktop r01 vs r02) | {noise['log1p_rmse']:.4f} | {noise['total_count_logratio']:.4f} | {noise['duration_log_rmse']:.4f} | {noise['runtime_logratio']:.4f} | {noise['shape_kl']:.4f} |"
+        )
     lines += ["", f"tensorboard: {run_dir / 'tb'}", ""]
     text = "\n".join(lines)
     cfg.report_path.parent.mkdir(parents=True, exist_ok=True)
