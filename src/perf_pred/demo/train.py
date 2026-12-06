@@ -200,7 +200,7 @@ def run(cfg: RunCfg) -> Report:
                 opt.zero_grad()
                 loss.backward()
                 opt.step()
-                tot += float(loss)
+                tot += float(loss.detach())
             ev = _eval_model(model, te_t, lam)
             writer.add_scalar(f"lam={lam}/train_loss", tot / max(1, n // cfg.batch_size), epoch)
             writer.add_scalar(f"lam={lam}/eval_loss", ev, epoch)
