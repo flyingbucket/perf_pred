@@ -196,7 +196,7 @@ def run(cfg: RunCfg) -> Report:
     pairs = load_pairs(manifest, cfg.processed, cfg.T, cfg.micro_root)
     if cfg.pilot_benchmarks:
         pairs = [p for p in pairs if p.benchmark in cfg.pilot_benchmarks]
-    n_test = 2 if cfg.pilot_benchmarks else 6
+    n_test = max(2, len({p.benchmark for p in pairs}) // 2 - 1) if cfg.pilot_benchmarks else 6
     train, test = split_by_benchmark(pairs, n_test=n_test, seed=cfg.seed)
     # early stopping uses a validation carve-out of train benchmarks, never test
     tb = sorted({p.benchmark for p in train})
