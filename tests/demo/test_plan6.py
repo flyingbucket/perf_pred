@@ -15,7 +15,13 @@ from perf_pred.demo.signature import (
     signature,
     signature_stats,
 )
-from perf_pred.demo.train_ranker import _normalize_cond, _split_big, train_stage1, train_stage2
+from perf_pred.demo.train_ranker import (
+    _check_plans,
+    _normalize_cond,
+    _split_big,
+    train_stage1,
+    train_stage2,
+)
 
 
 def _ps(seed: int) -> ProgressSeries:
@@ -100,3 +106,18 @@ def test_stage1_and_stage2_smoke(tmp_path):
     ranker, info = train_stage2(pairs[:5], pairs[5:7], lib, stats, writer, epochs=2)
     assert np.isfinite(info["val_kl"])
     writer.close()
+
+
+def test_plan_guard_rejects_mismatched_machines():
+    ok = _series_pair(0, {"chase": 1.0})
+    ok.dst_meta = {"composition": {"segments": [{"fn": 0, "params": [1, 0, 0]}]}}
+    ok.src_meta = {"composition": {"segments": [{"fn": 0, "params": [1, 0, 0]}]}, "shares": {"chase": 1.0}}
+    _check_plans([ok])
+    bad = _series_pair(1, {"chase": 1.0})
+    bad.src_meta = {"composition": {"segments": [{"fn": 9, "params": [1, 0, 0]}]}, "shares": {"chase": 1.0}}
+    bad.dst_meta = {"composition": {"segments": [{"fn": 6, "params": [1, 0, 0]}]}}
+    try:
+        _check_plans([bad])
+    except SystemExit:
+        return
+    raise AssertionError("mismatched plans must abort training")

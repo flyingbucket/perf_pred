@@ -109,6 +109,25 @@ def _forward(model, t: dict[str, torch.Tensor], weights: torch.Tensor | None, us
     return reconstruct(t["x"], dr, dd)
 
 
+def _plan(pair: SeriesPair) -> list[tuple[int, tuple[int, ...]]]:
+    comp = pair.src_meta.get("composition") or {}
+    return [(s["fn"], tuple(s["params"])) for s in comp.get("segments", [])]
+
+
+def _check_plans(pairs: list[SeriesPair]) -> None:
+    """Refuse to train if the two machines executed different segment plans.
+
+    A shared RNG between planning and kernels made later segments diverge by
+    machine speed; the fixed collector keeps them identical per seed."""
+    bad = [p.bench for p in pairs if _plan(p) != _plan(SeriesPair(
+        src=p.dst, dst=p.src, bench=p.bench, src_meta=p.dst_meta, dst_meta=p.src_meta))]
+    if bad:
+        raise SystemExit(
+            f"{len(bad)} hybrid pairs have mismatched segment plans across machines "
+            f"(e.g. {bad[:3]}); re-collect with the fixed binary before training"
+        )
+
+
 def _split(items: list, n_test: int, n_val: int, seed: int):
     rng = np.random.default_rng(seed)
     order = list(rng.permutation(len(items)))
@@ -469,6 +488,9 @@ def run(cfg: Plan6Cfg) -> dict:
     library = load_library(cfg.library) if cfg.library.exists() else build_library(cfg.library)
     probes, missing = load_probe_bank(cfg.npz, library, DST_MACHINE)
     hybrid = load_pairs_corpus(cfg.npz, hybrid=True)
+    if not hybrid:
+        raise SystemExit("no hybrid pairs; run the hybrid adapter for both machines first")
+    _check_plans(hybrid)
     pure = load_pairs_corpus(cfg.npz, hybrid=False)
     big = _big_pairs(cfg.processed)
     big_train, big_val, big_test = _split_big(big, n_test=6, n_val=3, seed=cfg.seed)
