@@ -21,9 +21,9 @@ def demo_loss(
     weight: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     r_hat = torch.expm1(pred_rates_log1p).clamp_min(0)
-    d_hat = torch.exp(pred_dur_log)
+    d_hat = torch.exp(pred_dur_log).unsqueeze(-2)
     c_hat = r_hat * d_hat
-    c = gt_rates * gt_dur
+    c = gt_rates * gt_dur.unsqueeze(-2)
     w = torch.ones_like(c) if weight is None else weight
     cw, chw = c * w, c_hat * w
 
