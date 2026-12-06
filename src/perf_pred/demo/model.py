@@ -44,6 +44,9 @@ class ProgressCNN(nn.Module):
         self.f1, self.f2, self.f3 = FiLM(cond_dim, 32), FiLM(cond_dim, 32), FiLM(cond_dim, 32)
         self.rate_head = nn.Conv1d(32, 6, 1)
         self.dur_head = nn.Conv1d(32, 1, 1)
+        for head in (self.rate_head, self.dur_head):
+            nn.init.zeros_(head.weight)
+            nn.init.zeros_(head.bias)
 
     def forward(self, x: torch.Tensor, cond: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         h = self.trunk(cond)

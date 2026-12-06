@@ -27,6 +27,13 @@ def test_output_shapes_and_finite():
     assert torch.isfinite(dr).all() and torch.isfinite(dd).all()
 
 
+def test_heads_zero_initialized_at_construction():
+    m = ProgressCNN()
+    dr, dd = m(torch.randn(2, 8, 128), torch.randn(2, 40))
+    assert torch.allclose(dr, torch.zeros_like(dr))
+    assert torch.allclose(dd, torch.zeros_like(dd))
+
+
 def test_zero_init_residual_equals_source():
     from perf_pred.demo.model import reconstruct
     from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS

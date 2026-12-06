@@ -51,9 +51,13 @@ class AffineModel:
 def fit_affine(train: list[Pair]) -> AffineModel:
     coefs = []
     for ci in range(len(TARGET_CHANNELS)):
-        x = np.concatenate([np.log(p.src.rates[_IDX[ci]] + EPS) for p in train])
-        y = np.concatenate([np.log(p.dst.rates[_IDX[ci]] + EPS) for p in train])
-        coefs.append(_fit(x, y))
+        xs, ys = [], []
+        for p in train:
+            s, d = p.src.rates[_IDX[ci]], p.dst.rates[_IDX[ci]]
+            pos = (s > 0) & (d > 0)  # log-affine undefined at zero; skip those bins
+            xs.append(np.log(s[pos] + EPS))
+            ys.append(np.log(d[pos] + EPS))
+        coefs.append(_fit(np.concatenate(xs), np.concatenate(ys)))
     x = np.concatenate([np.log(p.src.durations + EPS) for p in train])
     y = np.concatenate([np.log(p.dst.durations + EPS) for p in train])
     return AffineModel(coefs, _fit(x, y))

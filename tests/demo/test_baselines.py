@@ -40,6 +40,27 @@ def test_affine_fits_per_channel_log_scale():
     assert pr.durations.shape == (128,) and (pr.durations > 0).all()
 
 
+def test_affine_ignores_zero_bins():
+    tr = []
+    for i in range(3):
+        s = _ps(i)
+        s.rates[2, :20] = 0.0
+        d = ProgressSeries(
+            rates=s.rates * 2.0,
+            durations=s.durations * 0.5,
+            i_total=s.i_total,
+            coverage=s.coverage,
+            meta={},
+        )
+        d.rates[2, :20] = 5.0  # src zero, dst positive: log(eps) leverage case
+        tr.append(Pair(src=s, dst=d, cond=np.zeros(40), benchmark=f"b{i}", size="ref"))
+    m = fit_affine(tr)
+    pr = m.predict(tr[0])
+    idx = [CHANNELS.index(c) for c in TARGET_CHANNELS]
+    pos = (tr[0].src.rates[idx] > 0) & (tr[0].dst.rates[idx] > 0)
+    assert np.allclose(pr.rates[pos], tr[0].dst.rates[idx][pos], rtol=1e-4)
+
+
 def test_affine_recovers_exact_scaling():
     tr = []
     for i in range(3):

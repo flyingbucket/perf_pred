@@ -44,7 +44,7 @@ class RunCfg:
     report_path: Path = Path("data/demo/report.md")
     batch_size: int = 8
     patience: int = 30
-    lr: float = 1e-3
+    lr: float = 3e-4
     seed: int = 42
     T: int = 128
     processed: Path = Path("data/processed")
@@ -57,6 +57,7 @@ class Report:
     path: str
     eval_benchmarks: set = field(default_factory=set)
     train_benchmarks: set = field(default_factory=set)
+    val_benchmarks: set = field(default_factory=set)
     metrics: dict = field(default_factory=dict)
 
 
@@ -161,17 +162,26 @@ def run(cfg: RunCfg) -> Report:
     manifest = build_manifest(cfg.processed)
     pairs = load_pairs(manifest, cfg.processed, cfg.T)
     train, test = split_by_benchmark(pairs, n_test=6, seed=cfg.seed)
-    stats = cond_stats(train)
-    apply_cond_stats(train, stats)
+    # early stopping uses a validation carve-out of train benchmarks, never test
+    tb = sorted({p.benchmark for p in train})
+    np.random.default_rng(cfg.seed + 1).shuffle(tb)
+    val_benchs = set(tb[:3])
+    val = [p for p in train if p.benchmark in val_benchs]
+    fit = [p for p in train if p.benchmark not in val_benchs]
+    stats = cond_stats(fit)
+    apply_cond_stats(fit, stats)
+    apply_cond_stats(val, stats)
     apply_cond_stats(test, stats)
-    tr_samples = _samples(train, False) + _samples(train, True)
+    tr_samples = _samples(fit, False) + _samples(fit, True)
+    va_samples = _samples(val, False) + _samples(val, True)
     te_samples = _samples(test, False) + _samples(test, True)
     tr_t = _tensorize(tr_samples)
+    va_t = _tensorize(va_samples)
     te_t = _tensorize(te_samples)
 
     rows = {}
-    aff_fwd = fit_affine(train)
-    aff_rev = fit_affine([Pair(src=p.dst, dst=p.src, cond=p.cond, benchmark=p.benchmark, size=p.size) for p in train])
+    aff_fwd = fit_affine(fit)
+    aff_rev = fit_affine([Pair(src=p.dst, dst=p.src, cond=p.cond, benchmark=p.benchmark, size=p.size) for p in fit])
     base_acc = {"identity": [], "affine": []}
     for p in test:
         for rev in (False, True):
@@ -203,11 +213,12 @@ def run(cfg: RunCfg) -> Report:
                 loss, mag, shape = demo_loss(pr, pd, gr[idx], gd[idx], lam=lam, weight=w[idx])
                 opt.zero_grad()
                 loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 opt.step()
                 tot += float(loss.detach())
-            ev = _eval_model(model, te_t, lam)
+            ev = _eval_model(model, va_t, lam)
             writer.add_scalar(f"lam={lam}/train_loss", tot / max(1, n // cfg.batch_size), epoch)
-            writer.add_scalar(f"lam={lam}/eval_loss", ev, epoch)
+            writer.add_scalar(f"lam={lam}/val_loss", ev, epoch)
             if ev < best - 1e-6:
                 best, best_epoch, bad = ev, epoch, 0
                 best_state = {k: v.clone() for k, v in model.state_dict().items()}
@@ -241,6 +252,7 @@ def run(cfg: RunCfg) -> Report:
         f"pairs: {len(pairs)} usable, {len(dropped)} dropped; T={cfg.T}; seed={cfg.seed}",
         f"train benchmarks ({len({p.benchmark for p in train})}): {sorted({p.benchmark for p in train})}",
         f"held-out benchmarks ({len({p.benchmark for p in test})}): {sorted({p.benchmark for p in test})}",
+        f"early-stop validation benchmarks ({len(val_benchs)}): {sorted(val_benchs)}",
         "All metrics below are computed only on held-out benchmarks, both directions.",
         "",
         "## Dropped pairs",
@@ -269,6 +281,7 @@ def run(cfg: RunCfg) -> Report:
         path=str(cfg.report_path),
         eval_benchmarks={p.benchmark for p in test},
         train_benchmarks={p.benchmark for p in train},
+        val_benchmarks=val_benchs,
         metrics=rows,
     )
 
