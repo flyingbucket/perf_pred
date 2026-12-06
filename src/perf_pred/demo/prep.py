@@ -131,13 +131,21 @@ def _select_good_runs(df: pl.DataFrame) -> tuple[dict[str, str], list[str]]:
     return chosen, failed
 
 
-def build_manifest(processed_dir: Path) -> Manifest:
+def build_manifest(
+    processed_dir: Path, sizes: tuple[str, ...] | None = ("ref", "test")
+) -> Manifest:
     """One pair per (benchmark, size); drop pairs whose either machine has no
-    quality-passing run for some event group."""
+    quality-passing run for some event group.
+
+    The processed tree also holds micro/hybrid corpora (size ``micro``).
+    ``sizes`` keeps big-program pairing separate from those corpora.
+    """
     per_machine: dict[tuple[str, str, str], dict] = {}
     for f in sorted(processed_dir.glob("*/*.parquet")):
         machine = f.parent.name
         benchmark, size = f.stem.rsplit("_", 1)
+        if sizes is not None and size not in sizes:
+            continue
         df = pl.read_parquet(f)
         chosen, failed = _select_good_runs(df)
         rid = next(iter(chosen.values()), df["run_id"][0])

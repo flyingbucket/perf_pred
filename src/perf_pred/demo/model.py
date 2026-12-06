@@ -37,6 +37,23 @@ class MicroEncoder(nn.Module):
         return out * (micros.abs().sum(dim=(1, 2, 3)) > 0).float().unsqueeze(-1)
 
 
+class Ranker(nn.Module):
+    """Source-program signature -> soft weights over the probe library L.
+
+    Hard top-k is for reporting only; training uses the soft distribution so
+    gradients reach the signature encoder and the probe mix.
+    """
+
+    def __init__(self, sig_dim: int = 16, n_probes: int = 16, hidden: int = 32, temperature: float = 1.0):
+        super().__init__()
+        self.net = nn.Sequential(nn.Linear(sig_dim, hidden), nn.ReLU(), nn.Linear(hidden, n_probes))
+        self.temperature = temperature
+
+    def forward(self, sig: torch.Tensor) -> torch.Tensor:
+        logits = self.net(sig) / self.temperature
+        return torch.softmax(logits, dim=-1)
+
+
 class FiLM(nn.Module):
     def __init__(self, cond_dim: int, channels: int):
         super().__init__()
@@ -71,15 +88,29 @@ class ProgressCNN(nn.Module):
             nn.init.zeros_(head.weight)
             nn.init.zeros_(head.bias)
 
+    def embed_probes(self, probe_series: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
+        """(B, L, 7, T_m) probe series and (B, L) weights -> (B, 32)."""
+        if probe_series.numel() == 0 or probe_series.shape[1] == 0:
+            return torch.zeros(probe_series.shape[0], 32, device=probe_series.device)
+        b, l, c, t = probe_series.shape
+        z = self.micro_enc(probe_series.reshape(b * l, 1, c, t)).reshape(b, l, -1)
+        return (z * weights.unsqueeze(-1)).sum(dim=1)
+
     def forward(
         self,
         x: torch.Tensor,
         cond: torch.Tensor,
         micros: torch.Tensor | None = None,
+        probe_series: torch.Tensor | None = None,
+        probe_weights: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        if micros is None:
-            micros = torch.zeros(x.shape[0], 0, 7, 32, device=x.device)
-        cond = torch.cat([cond, self.micro_enc(micros)], dim=-1)
+        if probe_series is not None and probe_weights is not None:
+            emb = self.embed_probes(probe_series, probe_weights)
+        else:
+            if micros is None:
+                micros = torch.zeros(x.shape[0], 0, 7, 32, device=x.device)
+            emb = self.micro_enc(micros)
+        cond = torch.cat([cond, emb], dim=-1)
         h = self.trunk(cond)
         z = self.f1(self.c1(x), h)
         z = self.f2(self.c2(z), h) + z

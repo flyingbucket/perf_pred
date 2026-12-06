@@ -39,7 +39,7 @@ def test_build_micro_npz_per_config(tmp_path):
     out = tmp_path / "npz"
     res = build_micro_npz(tmp_path / "processed", report, out)
     assert res["configs"] == 1
-    z = np.load(out / "chase_cfg000.npz", allow_pickle=True)
+    z = np.load(out / "magi_desktop" / "chase_cfg000.npz", allow_pickle=True)
     assert z["rates"].shape == (7, 32)
     meta = json.loads(str(z["meta"]))
     assert meta["knobs"] == [3, 0, 0]
