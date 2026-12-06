@@ -43,6 +43,12 @@ def _load_micros(micro_root: Path, benchmark: str, T_m: int = 32) -> np.ndarray:
     if not mpath.exists():
         return np.zeros((0, 7, T_m))
     ids = json.loads(mpath.read_text())["micros"]
+    ids = [
+        i
+        for i in ids
+        if (micro_root / benchmark / i / "meta.json").exists()
+        and all((micro_root / benchmark / i / f"{g}.parquet").exists() for g in ("base", "cache", "tlb"))
+    ]
     series = [load_micro_series(micro_root / benchmark / i, T_m) for i in ids]
     if not series:
         return np.zeros((0, 7, T_m))
