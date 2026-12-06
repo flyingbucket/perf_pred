@@ -54,5 +54,6 @@ def test_affine_recovers_exact_scaling():
         tr.append(Pair(src=s, dst=d, cond=np.zeros(40), benchmark=f"b{i}", size="ref"))
     m = fit_affine(tr)
     pr = m.predict(tr[0])
-    assert np.allclose(pr.rates, tr[0].dst.rates, rtol=1e-6)
+    idx = [CHANNELS.index(c) for c in TARGET_CHANNELS]
+    assert np.allclose(pr.rates, tr[0].dst.rates[idx], rtol=1e-6)
     assert np.allclose(pr.durations, tr[0].dst.durations, rtol=1e-6)
