@@ -300,7 +300,8 @@ def run(cfg: RunCfg) -> Report:
         f"train benchmarks ({len({p.benchmark for p in train})}): {sorted({p.benchmark for p in train})}",
         f"held-out benchmarks ({len({p.benchmark for p in test})}): {sorted({p.benchmark for p in test})}",
         f"early-stop validation benchmarks ({len(val_benchs)}): {sorted(val_benchs)}",
-        "All metrics below are computed only on held-out benchmarks, both directions.",
+        "All metrics below are computed only on held-out benchmarks, "
+        + ("both directions." if cfg.bidirectional else "single direction tp->desktop."),
         "",
         "## Dropped pairs",
         *[f"- {d}" for d in dropped],
