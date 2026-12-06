@@ -45,6 +45,7 @@ class RunCfg:
     batch_size: int = 8
     patience: int = 30
     lr: float = 3e-4
+    weight_decay: float = 1e-2
     seed: int = 42
     T: int = 128
     processed: Path = Path("data/processed")
@@ -198,7 +199,7 @@ def run(cfg: RunCfg) -> Report:
     n = x.shape[0]
     for lam in cfg.lams:
         model = ProgressCNN(cond_dim=cond.shape[1], T=cfg.T)
-        opt = torch.optim.Adam(model.parameters(), lr=cfg.lr)
+        opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
         best, best_epoch, bad = float("inf"), 0, 0
         best_state = None
         rng = np.random.default_rng(cfg.seed)
