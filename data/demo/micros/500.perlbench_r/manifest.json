@@ -1,0 +1,6 @@
+{
+ "micros": [
+  "perl_op_dispatch",
+  "perl_sv_hash"
+ ]
+}
