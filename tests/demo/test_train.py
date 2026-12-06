@@ -36,6 +36,17 @@ def test_early_stop_validation_subset_of_train(tmp_path):
     assert rep.val_benchmarks.isdisjoint(rep.eval_benchmarks)
 
 
+def test_pilot_rows_and_direction(tmp_path):
+    cfg = tiny_cfg(tmp_path)
+    cfg.pilot_benchmarks = ("505.mcf_r", "519.lbm_r", "520.omnetpp_r", "531.deepsjeng_r")
+    cfg.bidirectional = False
+    rep = run(cfg)
+    md = Path(rep.path).read_text()
+    assert "cnn-noaux" in md and "cnn-aux" in md
+    assert "primary direction: magi_tp -> magi_desktop (single direction)" in md
+    assert len(rep.eval_benchmarks) == 2
+
+
 def test_run_dir_has_tensorboard_and_config(tmp_path):
     run(tiny_cfg(tmp_path))
     d = tmp_path / "experiments" / "tiny"

@@ -15,6 +15,28 @@ _TARGET_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
 _DUR_ROW = len(CHANNELS)
 
 
+class MicroEncoder(nn.Module):
+    """(B, M, 7, T_m) micro progress series -> (B, 32) dynamic condition.
+    Zero input yields zero output, so the no-aux control is exact."""
+
+    def __init__(self, channels: int = 7, emb: int = 32):
+        super().__init__()
+        self.c1 = nn.Conv1d(channels, 16, 3, padding=1)
+        self.c2 = nn.Conv1d(16, 16, 3, padding=1)
+        self.proj = nn.Linear(16, emb)
+
+    def forward(self, micros: torch.Tensor) -> torch.Tensor:
+        if micros.numel() == 0 or micros.shape[1] == 0:
+            return torch.zeros(micros.shape[0], 32, device=micros.device)
+        b, m, c, t = micros.shape
+        z = micros.reshape(b * m, c, t)
+        z = torch.relu(self.c1(z))
+        z = torch.relu(self.c2(z)).mean(dim=-1)
+        z = self.proj(z).reshape(b, m, -1)
+        out = z.mean(dim=1)
+        return out * (micros.abs().sum(dim=(1, 2, 3)) > 0).float().unsqueeze(-1)
+
+
 class FiLM(nn.Module):
     def __init__(self, cond_dim: int, channels: int):
         super().__init__()
@@ -35,9 +57,10 @@ class ProgressCNN(nn.Module):
     Output (B, 6, T) log1p rate deltas in TARGET_CHANNELS order, (B, T) log
     duration deltas. Use reconstruct() to obtain absolute predictions."""
 
-    def __init__(self, cond_dim: int = 40, T: int = 128):
+    def __init__(self, cond_dim: int = 40, T: int = 128, micro_emb: int = 32):
         super().__init__()
-        self.trunk = nn.Sequential(nn.Linear(cond_dim, 64), nn.ReLU())
+        self.micro_enc = MicroEncoder(emb=micro_emb)
+        self.trunk = nn.Sequential(nn.Linear(cond_dim + micro_emb, 64), nn.ReLU())
         self.c1 = nn.Conv1d(8, 32, 7, padding=3)
         self.c2 = nn.Conv1d(32, 32, 7, padding=6, dilation=2)
         self.c3 = nn.Conv1d(32, 32, 7, padding=12, dilation=4)
@@ -48,7 +71,15 @@ class ProgressCNN(nn.Module):
             nn.init.zeros_(head.weight)
             nn.init.zeros_(head.bias)
 
-    def forward(self, x: torch.Tensor, cond: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def forward(
+        self,
+        x: torch.Tensor,
+        cond: torch.Tensor,
+        micros: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        if micros is None:
+            micros = torch.zeros(x.shape[0], 0, 7, 32, device=x.device)
+        cond = torch.cat([cond, self.micro_enc(micros)], dim=-1)
         h = self.trunk(cond)
         z = self.f1(self.c1(x), h)
         z = self.f2(self.c2(z), h) + z

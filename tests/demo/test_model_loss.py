@@ -52,7 +52,22 @@ def test_zero_init_residual_equals_source():
 
 
 def test_param_budget():
-    assert sum(p.numel() for p in ProgressCNN().parameters()) <= 50_000
+    assert sum(p.numel() for p in ProgressCNN().parameters()) <= 60_000
+
+
+def test_micro_encoder_zero_input_zero_output():
+    from perf_pred.demo.model import MicroEncoder
+
+    enc = MicroEncoder()
+    out = enc(torch.zeros(2, 3, 7, 32))
+    assert out.shape == (2, 32)
+    assert torch.allclose(out, torch.zeros_like(out))
+
+
+def test_forward_with_micros_shapes():
+    m = ProgressCNN()
+    r, d = m(torch.randn(2, 8, 128), torch.randn(2, 40), torch.randn(2, 3, 7, 32))
+    assert r.shape == (2, 6, 128) and d.shape == (2, 128)
 
 
 def test_loss_penalizes_magnitude_with_identical_shape():

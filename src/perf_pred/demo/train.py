@@ -51,6 +51,9 @@ class RunCfg:
     processed: Path = Path("data/processed")
     raw_desktop: Path = Path.home() / "CODE/perf_data/data/raw/magi_desktop/gcc16_native_base"
     noise_benchmarks: tuple[str, ...] = ("505.mcf_r",)
+    bidirectional: bool = True
+    pilot_benchmarks: tuple[str, ...] | None = None
+    micro_root: Path = Path("data/demo/micros")
 
 
 @dataclass
@@ -88,11 +91,12 @@ def metrics(pred: Pred, gt: Pred, weight: np.ndarray) -> dict:
     }
 
 
-def _samples(pairs: list[Pair], reverse: bool):
+def _samples(pairs: list[Pair], reverse: bool, use_micros: bool = True):
     out = []
     for p in pairs:
         src, dst = (p.dst, p.src) if reverse else (p.src, p.dst)
         cond = np.concatenate([p.cond[20:], p.cond[:20]]) if reverse else p.cond
+        micros = p.micros if (use_micros and not reverse) else np.zeros((0, 7, 32))
         out.append(
             {
                 "x": model_input(src),
@@ -101,8 +105,17 @@ def _samples(pairs: list[Pair], reverse: bool):
                 "gt_d": dst.durations,
                 "w": pair_mask(dst),
                 "benchmark": p.benchmark,
+                "micros": micros,
             }
         )
+    return out
+
+
+def _pad_micros(samples: list[dict]) -> np.ndarray:
+    m_max = max([s["micros"].shape[0] for s in samples] + [0])
+    out = np.zeros((len(samples), m_max, 7, 32))
+    for i, s in enumerate(samples):
+        out[i, : s["micros"].shape[0]] = s["micros"]
     return out
 
 
@@ -113,13 +126,16 @@ def _tensorize(samples: list[dict]):
         torch.tensor(np.stack([s["gt_r"] for s in samples]), dtype=torch.float32),
         torch.tensor(np.stack([s["gt_d"] for s in samples]), dtype=torch.float32),
         torch.tensor(np.stack([s["w"] for s in samples]), dtype=torch.float32),
+        torch.tensor(_pad_micros(samples), dtype=torch.float32),
     )
 
 
-def _eval_model(model, tensors, lam: float) -> float:
-    x, cond, gr, gd, w = tensors
+def _eval_model(model, tensors, lam: float, zero_micros: bool = False) -> float:
+    x, cond, gr, gd, w, mi = tensors
+    if zero_micros:
+        mi = torch.zeros_like(mi)
     with torch.no_grad():
-        dr, dd = model(x, cond)
+        dr, dd = model(x, cond, mi)
         pr, pd = reconstruct(x, dr, dd)
         total, _, _ = demo_loss(pr, pd, gr, gd, lam=lam, weight=w)
     return float(total)
@@ -151,6 +167,22 @@ def _noise_floor(cfg: RunCfg) -> dict | None:
     return {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
 
 
+def _micro_inventory(micro_root: Path) -> list[str]:
+    lines = []
+    for bdir in sorted(micro_root.glob("*")) if micro_root.exists() else []:
+        mpath = bdir / "manifest.json"
+        if not mpath.exists():
+            continue
+        for mid in json.loads(mpath.read_text())["micros"]:
+            meta = bdir / mid / "meta.json"
+            if meta.exists():
+                m = json.loads(meta.read_text())
+                lines.append(f"- {bdir.name}/{mid}: {m['duration_s']:.1f}s {m['status']}")
+            else:
+                lines.append(f"- {bdir.name}/{mid}: missing meta")
+    return lines or ["- none"]
+
+
 def run(cfg: RunCfg) -> Report:
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
@@ -161,21 +193,25 @@ def run(cfg: RunCfg) -> Report:
     writer = SummaryWriter(log_dir=str(run_dir / "tb"))
 
     manifest = build_manifest(cfg.processed)
-    pairs = load_pairs(manifest, cfg.processed, cfg.T)
-    train, test = split_by_benchmark(pairs, n_test=6, seed=cfg.seed)
+    pairs = load_pairs(manifest, cfg.processed, cfg.T, cfg.micro_root)
+    if cfg.pilot_benchmarks:
+        pairs = [p for p in pairs if p.benchmark in cfg.pilot_benchmarks]
+    n_test = 2 if cfg.pilot_benchmarks else 6
+    train, test = split_by_benchmark(pairs, n_test=n_test, seed=cfg.seed)
     # early stopping uses a validation carve-out of train benchmarks, never test
     tb = sorted({p.benchmark for p in train})
     np.random.default_rng(cfg.seed + 1).shuffle(tb)
-    val_benchs = set(tb[:3])
+    val_benchs = set(tb[: 1 if cfg.pilot_benchmarks else 3])
     val = [p for p in train if p.benchmark in val_benchs]
     fit = [p for p in train if p.benchmark not in val_benchs]
     stats = cond_stats(fit)
     apply_cond_stats(fit, stats)
     apply_cond_stats(val, stats)
     apply_cond_stats(test, stats)
-    tr_samples = _samples(fit, False) + _samples(fit, True)
-    va_samples = _samples(val, False) + _samples(val, True)
-    te_samples = _samples(test, False) + _samples(test, True)
+    rev = cfg.bidirectional
+    tr_samples = _samples(fit, False) + (_samples(fit, True) if rev else [])
+    va_samples = _samples(val, False) + (_samples(val, True) if rev else [])
+    te_samples = _samples(test, False) + (_samples(test, True) if rev else [])
     tr_t = _tensorize(tr_samples)
     va_t = _tensorize(va_samples)
     te_t = _tensorize(te_samples)
@@ -195,10 +231,16 @@ def run(cfg: RunCfg) -> Report:
     for name, acc in base_acc.items():
         rows[name] = {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
 
-    x, cond, gr, gd, w = tr_t
+    x, cond, gr, gd, w, mi = tr_t
     n = x.shape[0]
-    for lam in cfg.lams:
+    jobs = (
+        [("cnn-noaux lam=0.1", False, 0.1), ("cnn-aux lam=0.1", True, 0.1)]
+        if cfg.pilot_benchmarks
+        else [(f"cnn lam={lam}", True, lam) for lam in cfg.lams]
+    )
+    for label, use_micros, lam in jobs:
         model = ProgressCNN(cond_dim=cond.shape[1], T=cfg.T)
+        mi_job = mi if use_micros else torch.zeros_like(mi)
         opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
         best, best_epoch, bad = float("inf"), 0, 0
         best_state = None
@@ -209,7 +251,7 @@ def run(cfg: RunCfg) -> Report:
             tot = 0.0
             for i in range(0, n, cfg.batch_size):
                 idx = order[i : i + cfg.batch_size]
-                dr, dd = model(x[idx], cond[idx])
+                dr, dd = model(x[idx], cond[idx], mi_job[idx])
                 pr, pd = reconstruct(x[idx], dr, dd)
                 loss, mag, shape = demo_loss(pr, pd, gr[idx], gd[idx], lam=lam, weight=w[idx])
                 opt.zero_grad()
@@ -217,9 +259,9 @@ def run(cfg: RunCfg) -> Report:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 opt.step()
                 tot += float(loss.detach())
-            ev = _eval_model(model, va_t, lam)
-            writer.add_scalar(f"lam={lam}/train_loss", tot / max(1, n // cfg.batch_size), epoch)
-            writer.add_scalar(f"lam={lam}/val_loss", ev, epoch)
+            ev = _eval_model(model, va_t, lam, zero_micros=not use_micros)
+            writer.add_scalar(f"{label}/train_loss", tot / max(1, n // cfg.batch_size), epoch)
+            writer.add_scalar(f"{label}/val_loss", ev, epoch)
             if ev < best - 1e-6:
                 best, best_epoch, bad = ev, epoch, 0
                 best_state = {k: v.clone() for k, v in model.state_dict().items()}
@@ -234,15 +276,17 @@ def run(cfg: RunCfg) -> Report:
         with torch.no_grad():
             for s in te_samples:
                 xt = torch.tensor(s["x"][None], dtype=torch.float32)
-                dr, dd = model(xt, torch.tensor(s["cond"][None], dtype=torch.float32))
+                sm = s["micros"] if use_micros else np.zeros((0, 7, 32))
+                mt = torch.tensor(_pad_micros([{**s, "micros": sm}]), dtype=torch.float32)
+                dr, dd = model(xt, torch.tensor(s["cond"][None], dtype=torch.float32), mt)
                 pr, pd = reconstruct(xt, dr, dd)
                 pred = Pred(
                     rates=torch.expm1(pr[0]).clamp_min(0).numpy(),
                     durations=torch.exp(pd[0]).numpy(),
                 )
                 acc.append(metrics(pred, Pred(rates=s["gt_r"], durations=s["gt_d"]), s["w"]))
-        rows[f"cnn lam={lam}"] = {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
-        writer.add_scalars("final/log1p_rmse", {f"lam={lam}": rows[f"cnn lam={lam}"]["log1p_rmse"]}, 0)
+        rows[label] = {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
+        writer.add_scalars("final/log1p_rmse", {label: rows[label]["log1p_rmse"]}, 0)
 
     noise = _noise_floor(cfg)
     dropped = [f"{p['benchmark']}/{p['size']}: {p['dropped_reason']}" for p in manifest.pairs if p["dropped_reason"]]
@@ -250,6 +294,8 @@ def run(cfg: RunCfg) -> Report:
         "# Minimal demo report",
         "",
         f"run_id: {run_id}",
+        "primary direction: magi_tp -> magi_desktop"
+        + (" (bidirectional training)" if cfg.bidirectional else " (single direction)"),
         f"pairs: {len(pairs)} usable, {len(dropped)} dropped; T={cfg.T}; seed={cfg.seed}",
         f"train benchmarks ({len({p.benchmark for p in train})}): {sorted({p.benchmark for p in train})}",
         f"held-out benchmarks ({len({p.benchmark for p in test})}): {sorted({p.benchmark for p in test})}",
@@ -258,6 +304,9 @@ def run(cfg: RunCfg) -> Report:
         "",
         "## Dropped pairs",
         *[f"- {d}" for d in dropped],
+        "",
+        "## Dynamic micro inventory",
+        *_micro_inventory(cfg.micro_root),
         "",
         "## Metrics (held-out, mean over channels and directions)",
         "",
@@ -294,6 +343,9 @@ def main() -> None:
     ap.add_argument("--run-id", type=str, default=None)
     ap.add_argument("--run-root", type=Path, default=Path("experiments"))
     ap.add_argument("--lams", type=str, default="0,0.1,1")
+    ap.add_argument("--pilot", type=str, default=None)
+    ap.add_argument("--micro-root", type=Path, default=Path("data/demo/micros"))
+    ap.add_argument("--no-bidirectional", action="store_true")
     args = ap.parse_args()
     cfg = RunCfg(
         epochs=args.epochs,
@@ -301,6 +353,9 @@ def main() -> None:
         run_id=args.run_id,
         run_root=args.run_root,
         lams=tuple(float(x) for x in args.lams.split(",")),
+        pilot_benchmarks=tuple(args.pilot.split(",")) if args.pilot else None,
+        micro_root=args.micro_root,
+        bidirectional=not args.no_bidirectional,
     )
     rep = run(cfg)
     print(json.dumps(rep.metrics, indent=2))

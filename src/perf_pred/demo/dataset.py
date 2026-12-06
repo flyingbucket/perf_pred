@@ -1,7 +1,8 @@
 """Pair assembly, model input tensor, benchmark-level split (Task 4)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +22,7 @@ class Pair:
     cond: np.ndarray  # (40,) raw concat of source and destination static vectors
     benchmark: str
     size: str
+    micros: np.ndarray = field(default_factory=lambda: np.zeros((0, 7, 32)))  # (M, 7, T_m)
 
 
 def model_input(ps: ProgressSeries) -> np.ndarray:
@@ -34,7 +36,25 @@ def pair_mask(ps: ProgressSeries) -> np.ndarray:
     return (ps.coverage[idx] >= MASK_COVERAGE).astype(np.float64)
 
 
-def load_pairs(manifest: Manifest, processed_dir: Path, T: int) -> list[Pair]:
+def _load_micros(micro_root: Path, benchmark: str, T_m: int = 32) -> np.ndarray:
+    from perf_pred.demo.micros import load_micro_series
+
+    mpath = micro_root / benchmark / "manifest.json"
+    if not mpath.exists():
+        return np.zeros((0, 7, T_m))
+    ids = json.loads(mpath.read_text())["micros"]
+    series = [load_micro_series(micro_root / benchmark / i, T_m) for i in ids]
+    if not series:
+        return np.zeros((0, 7, T_m))
+    return np.stack([s.rates for s in series])
+
+
+def load_pairs(
+    manifest: Manifest,
+    processed_dir: Path,
+    T: int,
+    micro_root: Path = Path("data/demo/micros"),
+) -> list[Pair]:
     pairs = []
     for p in manifest.pairs:
         if p["dropped_reason"]:
@@ -50,7 +70,16 @@ def load_pairs(manifest: Manifest, processed_dir: Path, T: int) -> list[Pair]:
                 vector(Path("data/machines/magi_desktop/static.toml")),
             ]
         )
-        pairs.append(Pair(src=src, dst=dst, cond=cond, benchmark=p["benchmark"], size=p["size"]))
+        pairs.append(
+            Pair(
+                src=src,
+                dst=dst,
+                cond=cond,
+                benchmark=p["benchmark"],
+                size=p["size"],
+                micros=_load_micros(micro_root, p["benchmark"]),
+            )
+        )
     return pairs
 
 
