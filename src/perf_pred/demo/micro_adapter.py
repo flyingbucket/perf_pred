@@ -137,7 +137,7 @@ def build_hybrid_npz(
         df = pl.read_parquet(f)
         ps = to_progress(df, CHANNELS, T_m)
         ps128 = to_progress(df, CHANNELS, 128)
-        comp_path = composition_dir / machine / f"{bench}.json"
+        comp_path = composition_dir / machine / f"hybrid_cfg{idx:03d}_r.json"
         comp = json.loads(comp_path.read_text()) if comp_path.exists() else None
         if comp is None:
             missing.append(bench)
