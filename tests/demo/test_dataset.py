@@ -108,6 +108,7 @@ def test_pair_micros_loaded_and_missing_zero(tmp_path):
             for j in range(200)
         ]
         pl.DataFrame(rows).write_parquet(mdir / f"{group}.parquet")
+    (mdir / "meta.json").write_text(json.dumps({"micro_id": "m1", "status": "valid", "duration_s": 20.0}))
     (mroot / bench / "manifest.json").write_text(json.dumps({"micros": ["m1"]}))
     m = build_manifest(PROCESSED)
     pairs = load_pairs(m, PROCESSED, T=128, micro_root=mroot)
