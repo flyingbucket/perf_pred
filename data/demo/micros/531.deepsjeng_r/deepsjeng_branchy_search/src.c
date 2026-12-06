@@ -18,7 +18,7 @@ static int64_t search(int depth, int64_t alpha, int64_t beta){
 }
 int main(void){
     int64_t s=0;
-    for (int root=0; root<300; root++) s += search(10, -1000000, 1000000);
+    for (int root=0; root<600000; root++) s += search(8, -256, 256);
     sink = (uint64_t)s;
     return 0;
 }

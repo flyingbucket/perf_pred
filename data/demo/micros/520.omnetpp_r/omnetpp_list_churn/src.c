@@ -13,7 +13,7 @@ int main(void){
     Node head = {&head, &head, 0};
     for (uint64_t i=0;i<N;i++){ pool[i].key = xr(); }
     uint64_t live=0, s=0;
-    for (uint64_t op=0; op<20000000ull; op++){
+    for (uint64_t op=0; op<600000000ull; op++){
         uint64_t idx = xr() % N;
         Node *n = &pool[idx];
         if (n->prev == NULL && n->next == NULL && n != &head){
