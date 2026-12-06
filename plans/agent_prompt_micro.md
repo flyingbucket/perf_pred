@@ -5,7 +5,7 @@
 benchmark 列表（只 ref size 相关源码）：
 505.mcf_r, 519.lbm_r, 525.x264_r, 500.perlbench_r, 520.omnetpp_r, 531.deepsjeng_r, 544.nab_r, 548.exchange2_r
 
-源码位置：/home/flyingbucket/CODE/perf_data/benchmark/cpu2017/benchspec/CPU/2017/<bench>/src/
+源码位置：/home/flyingbucket/CODE/perf_data/benchmark/cpu2017/benchspec/CPU/<bench>/src/
 
 ## 每个 benchmark 的流程
 
