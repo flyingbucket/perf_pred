@@ -26,5 +26,5 @@ echo "[6/6] train"
 
 RUN_DIR=$(uv run python -m perf_pred.config path --config "$CONFIG" --stamp "$STAMP")
 mkdir -p "$RUN_DIR"
-uv run python -m perf_pred.training.train --config "$CONFIG" --stamp "$STAMP" > "$RUN_DIR/train.log" 2>&1
+uv run python -m perf_pred.training.train --config "$CONFIG" --stamp "$STAMP" 2>&1 | tee "$RUN_DIR/train.log"
 echo "done: $RUN_DIR/report.md"

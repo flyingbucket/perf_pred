@@ -110,6 +110,16 @@ def test_checkpoints_and_run_meta(tmp_path):
     assert any((d / "tb").glob("events.out.tfevents.*"))
 
 
+def test_prints_epoch_progress(tmp_path, capsys):
+    run(tiny_cfg(tmp_path), data=_data())
+    text = "".join(capsys.readouterr())
+    assert "=== mode ranker (3/3) ===" in text
+    assert "[ranker] start 8 hybrid / 4 big" in text
+    assert "[ranker] e000/2" in text
+    assert "h_val" in text and "b_val" in text
+    assert "[ranker] done:" in text
+
+
 def test_eval_benchmarks_do_not_appear_in_train(tmp_path):
     run(tiny_cfg(tmp_path), data=_data())
     import json

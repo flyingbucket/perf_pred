@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +24,7 @@ import numpy as np
 import polars as pl
 import torch
 from torch.utils.tensorboard import SummaryWriter
+from tqdm import tqdm
 
 from perf_pred.config import (
     build_cfg,
@@ -267,11 +270,17 @@ def _train_mode(cfg: RunCfg, variant, split: dict, writer: SummaryWriter) -> dic
     h_va_b = full_batch(PairDataset(split["h_val"], cond, probes=probes))
     b_tr = PairDataset(split["b_train"], cond, probes=probes)
     b_va_b = full_batch(PairDataset(split["b_val"], cond, probes=probes))
+    print(
+        f"[{variant.name}] start {len(h_tr)} hybrid / {len(b_tr)} big"
+        f" | epochs {cfg.epochs} batch {cfg.batch_size}",
+        flush=True,
+    )
 
     best, best_epoch, bad = float("inf"), 0, 0
     best_state = None
     history = []
     for epoch in range(cfg.epochs):
+        t_epoch = time.perf_counter()
         lam_aux = (
             cfg.aux_coef * max(0.0, 1.0 - epoch / max(1, cfg.aux_epochs))
             if ranker is not None
@@ -281,7 +290,15 @@ def _train_mode(cfg: RunCfg, variant, split: dict, writer: SummaryWriter) -> dic
         if ranker is not None:
             ranker.train()
         hsum, hsteps = 0.0, 0
-        for batch in loader(h_tr, cfg.batch_size, shuffle=True, seed=cfg.seed + epoch):
+        hbar = tqdm(
+            loader(h_tr, cfg.batch_size, shuffle=True, seed=cfg.seed + epoch),
+            desc=f"{variant.name} e{epoch:03d} hybrid",
+            leave=False,
+            disable=None,
+            dynamic_ncols=True,
+            file=sys.stderr,
+        )
+        for batch in hbar:
             loss = _loss(model, ranker, batch, variant.probes, cfg, lam_aux)
             opt.zero_grad()
             loss.backward()
@@ -289,8 +306,17 @@ def _train_mode(cfg: RunCfg, variant, split: dict, writer: SummaryWriter) -> dic
             opt.step()
             hsum += float(loss.detach()) * batch["x"].shape[0]
             hsteps += 1
+            hbar.set_postfix(loss=f"{float(loss.detach()):.4f}")
         bsum, bsteps = 0.0, 0
-        for batch in loader(b_tr, cfg.batch_size, shuffle=True, seed=cfg.seed + epoch):
+        bbar = tqdm(
+            loader(b_tr, cfg.batch_size, shuffle=True, seed=cfg.seed + epoch),
+            desc=f"{variant.name} e{epoch:03d} big",
+            leave=False,
+            disable=None,
+            dynamic_ncols=True,
+            file=sys.stderr,
+        )
+        for batch in bbar:
             loss = _loss(model, ranker, batch, variant.probes, cfg)
             opt.zero_grad()
             loss.backward()
@@ -298,6 +324,7 @@ def _train_mode(cfg: RunCfg, variant, split: dict, writer: SummaryWriter) -> dic
             opt.step()
             bsum += float(loss.detach()) * batch["x"].shape[0]
             bsteps += 1
+            bbar.set_postfix(loss=f"{float(loss.detach()):.4f}")
 
         model.eval()
         if ranker is not None:
@@ -336,8 +363,24 @@ def _train_mode(cfg: RunCfg, variant, split: dict, writer: SummaryWriter) -> dic
             }
         else:
             bad += 1
-            if bad >= cfg.patience:
-                break
+        elapsed = time.perf_counter() - t_epoch
+        print(
+            f"[{variant.name}] e{epoch:03d}/{cfg.epochs}"
+            f" | h_tr {hsum / max(1, len(h_tr)):.4f}"
+            f" h_val {hv:.4f}"
+            f" | b_tr {bsum / max(1, len(b_tr)):.4f}"
+            f" b_val {bv:.4f}"
+            f" | aux {lam_aux:.4f}"
+            f" | best e{best_epoch:03d} | {elapsed:.1f}s",
+            flush=True,
+        )
+        if bad >= cfg.patience:
+            print(
+                f"[{variant.name}] early stop e{epoch:03d}"
+                f" | best e{best_epoch:03d} big_val={best:.4f}",
+                flush=True,
+            )
+            break
 
     if best_state is not None:
         model.load_state_dict(best_state["model"])
@@ -346,6 +389,11 @@ def _train_mode(cfg: RunCfg, variant, split: dict, writer: SummaryWriter) -> dic
     model.eval()
     if ranker is not None:
         ranker.eval()
+    print(
+        f"[{variant.name}] done: {len(history)} epochs"
+        f" | best e{best_epoch:03d} big_val={best:.4f}",
+        flush=True,
+    )
     return {
         "model": model,
         "ranker": ranker,
@@ -502,7 +550,7 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
     b_test = full_batch(PairDataset(split["b_test"], cond, probes=probes))
     hybrid_test = {}
 
-    for name in cfg.modes:
+    for mode_index, name in enumerate(cfg.modes, start=1):
         if name not in VARIANTS:
             raise ValueError(
                 f"unknown variant {name!r}; choose from {sorted(VARIANTS)}"
@@ -510,6 +558,7 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
         variant = VARIANTS[name]
         if not variant.trainable:
             continue
+        print(f"=== mode {name} ({mode_index}/{len(cfg.modes)}) ===", flush=True)
         out = _train_mode(cfg, variant, split, writer)
         model, ranker = out["model"], out["ranker"]
         rows[name] = _mode_metrics(
