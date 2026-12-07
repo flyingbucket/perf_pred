@@ -162,12 +162,30 @@ class Stage1Result:
     history: list[dict] = field(default_factory=list)
 
 
+def _probe_weights(pairs: list[SeriesPair], library: dict | None, n_probes: int) -> np.ndarray:
+    """Per-program probe weights for stage 1.
+
+    Uniform weights give the encoder the same input for every program, so it
+    learns to suppress that input (the probe embedding collapsed in plan 6).
+    Hybrid pairs carry the segment composition, which maps to a sharp probe
+    mixture; use it to keep the probe pathway informative. Pairs without a
+    composition (pure corpora) fall back to uniform.
+    """
+    uniform = np.full(n_probes, 1.0 / n_probes)
+    out = []
+    for p in pairs:
+        w = composition_target(p.shares, library) if (library and p.shares) else uniform
+        out.append(w)
+    return np.stack(out)
+
+
 def train_stage1(
     train: list[SeriesPair],
     val: list[SeriesPair],
     probes: np.ndarray,
     writer: SummaryWriter,
     tag: str,
+    library: dict | None = None,
     epochs: int = 150,
     lr: float = 3e-4,
     weight_decay: float = 1e-2,
@@ -185,7 +203,8 @@ def train_stage1(
     if init_state is not None:
         model.load_state_dict(init_state)
     opt = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
-    uniform = torch.full((n, probes.shape[0]), 1.0 / probes.shape[0])
+    pw_train = torch.tensor(_probe_weights(train, library, probes.shape[0]), dtype=torch.float32)
+    pw_val = torch.tensor(_probe_weights(val, library, probes.shape[0]), dtype=torch.float32)
     rng = np.random.default_rng(seed)
     best, best_state, bad, history = float("inf"), None, 0, []
     for epoch in range(epochs):
@@ -195,7 +214,7 @@ def train_stage1(
         for i in range(0, n, 8):
             idx = order[i : i + 8]
             batch = _tensors(arrays, idx)
-            pw = uniform[idx]
+            pw = pw_train[idx]
             pr, pd = _forward(model, batch, pw, use_probes)
             loss, _, _ = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"])
             opt.zero_grad()
@@ -205,7 +224,7 @@ def train_stage1(
             total += float(loss.detach()) * len(idx)
         model.eval()
         with torch.no_grad():
-            pr, pd = _forward(model, va, torch.full((len(val), probes.shape[0]), 1.0 / probes.shape[0]), use_probes)
+            pr, pd = _forward(model, va, pw_val, use_probes)
             vl, _, _ = demo_loss(pr, pd, va["gr"], va["gd"], lam=lam, weight=va["mask"])
         vl = float(vl)
         writer.add_scalar(f"{tag}/train_loss", total / n, epoch)
@@ -252,8 +271,14 @@ def train_stage2(
 
     tr_s, tr_t = sigs(train), targets(train)
     va_s, va_t = sigs(val), targets(val)
-    uniform = torch.full_like(va_t, 1.0 / n_l)
-    uniform_kl = float(-(va_t * uniform.log()).sum(-1).mean())
+
+    def kl(t: torch.Tensor, w: torch.Tensor) -> float:
+        """KL(t || w); t is a distribution, so H(t) is finite."""
+        ce = -(t * torch.log(w + 1e-8)).sum(-1).mean()
+        ent = -(t * torch.log(t + 1e-8)).sum(-1).mean()
+        return float(ce - ent)
+
+    uniform_kl = float(np.log(n_l)) - float(-(va_t * torch.log(va_t + 1e-8)).sum(-1).mean())
 
     torch.manual_seed(seed)
     ranker = Ranker(sig_dim=tr_s.shape[1], n_probes=n_l)
@@ -273,7 +298,7 @@ def train_stage2(
         ranker.eval()
         with torch.no_grad():
             w = ranker(va_s)
-            vl = float(-(va_t * torch.log(w + 1e-8)).sum(-1).mean())
+            vl = kl(va_t, w)
         writer.add_scalar("stage2/val_kl", vl, epoch)
         if vl < best - 1e-6:
             best, bad = vl, 0
@@ -335,7 +360,7 @@ def train_stage3(
     epochs: int = 200,
     lr: float = 2e-4,
     lam: float = 0.1,
-    entropy_coef: float = 0.01,
+    entropy_coef: float = 0.0,
     seed: int = 42,
 ):
     torch.manual_seed(seed)
@@ -380,8 +405,9 @@ def train_stage3(
             pw = weights(batch, None) if use_ranker else uniform[idx]
             pr, pd = _forward(model, batch, pw, use_probes)
             loss, _, _ = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"])
-            if use_ranker:
-                loss = loss - entropy_coef * (-(pw * torch.log(pw + 1e-8)).sum(-1).mean())
+            if use_ranker and entropy_coef:
+                ent = -(pw * torch.log(pw + 1e-8)).sum(-1).mean()
+                loss = loss + entropy_coef * ent
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
@@ -500,6 +526,7 @@ def run(cfg: Plan6Cfg) -> dict:
     p_train, p_val, _p_test = _split(pure, n_test=24, n_val=24, seed=cfg.seed)
 
     big_sig_stats = signature_stats([signature(p.src) for p in big_train])
+    hybrid_sig_stats = signature_stats([signature(p.src) for p in h_train])
 
     # ---- stage 1
     if cfg.stage1_checkpoint is not None:
@@ -508,12 +535,12 @@ def run(cfg: Plan6Cfg) -> dict:
         model.load_state_dict(state)
         s1 = Stage1Result(model=model, best_val=float("nan"))
     else:
-        s1 = train_stage1(h_train, h_val, probes, writer, "stage1", cfg.epochs1, seed=cfg.seed)
+        s1 = train_stage1(h_train, h_val, probes, writer, "stage1", library, epochs=cfg.epochs1, seed=cfg.seed)
         torch.save(s1.model.state_dict(), run_dir / "checkpoints" / "stage1.pt")
     h_te = _tensors(_pair_arrays(h_test, probes))
     with torch.no_grad():
-        unif = torch.full((len(h_test), probes.shape[0]), 1.0 / probes.shape[0])
-        pr, pd = _forward(s1.model, h_te, unif, True)
+        h_test_w = torch.tensor(_probe_weights(h_test, library, probes.shape[0]), dtype=torch.float32)
+        pr, pd = _forward(s1.model, h_te, h_test_w, True)
     s1_metrics = {
         "hybrid_test_log1p_rmse": float(
             torch.sqrt((((pr - torch.log1p(h_te["gr"])) ** 2) * h_te["mask"]).sum() / h_te["mask"].sum())
@@ -523,17 +550,17 @@ def run(cfg: Plan6Cfg) -> dict:
     # pure-only ablation
     pure_model = None
     if cfg.pure_ablation:
-        ps1 = train_stage1(p_train, p_val, probes, writer, "stage1-pure", cfg.epochs1, seed=cfg.seed)
+        ps1 = train_stage1(p_train, p_val, probes, writer, "stage1-pure", epochs=cfg.epochs1, seed=cfg.seed)
         torch.save(ps1.model.state_dict(), run_dir / "checkpoints" / "stage1_pure.pt")
         pure_model = ps1.model
 
     # ---- stage 2
     if cfg.ranker_checkpoint is not None:
-        ranker = Ranker(sig_dim=big_sig_stats[0].shape[0], n_probes=probes.shape[0])
+        ranker = Ranker(sig_dim=hybrid_sig_stats[0].shape[0], n_probes=probes.shape[0])
         ranker.load_state_dict(torch.load(cfg.ranker_checkpoint, map_location="cpu"))
         s2 = {"val_kl": float("nan"), "uniform_kl": float("nan")}
     else:
-        ranker, s2 = train_stage2(h_train, h_val, library, big_sig_stats, writer, cfg.epochs2, seed=cfg.seed)
+        ranker, s2 = train_stage2(h_train, h_val, library, hybrid_sig_stats, writer, cfg.epochs2, seed=cfg.seed)
         torch.save(ranker.state_dict(), run_dir / "checkpoints" / "ranker.pt")
 
     # ---- baselines on big test

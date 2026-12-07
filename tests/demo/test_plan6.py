@@ -17,6 +17,7 @@ from perf_pred.demo.signature import (
 )
 from perf_pred.demo.train_ranker import (
     _check_plans,
+    _probe_weights,
     _normalize_cond,
     _split_big,
     train_stage1,
@@ -59,6 +60,20 @@ def test_probe_bank_log1p_matches_model_input_scale(tmp_path):
     assert missing == []
     assert np.allclose(bank[0], np.log1p(raw))
     assert bank.max() < 30.0
+
+
+def test_stage1_probe_weights_follow_composition():
+    lib = {"n": len(PROBE_SPECS), "probes": PROBE_SPECS}
+    a = _series_pair(0, {"chase": 1.0})
+    b = _series_pair(1, {"fma": 1.0})
+    c = _series_pair(2, None)  # pure corpus: no composition
+    w = _probe_weights([a, b, c], lib, lib["n"])
+    assert w.shape == (3, lib["n"])
+    # chase has three probes (dram/llc/l2), fma has one.
+    assert abs(w[0].max() - 1.0 / 3.0) < 1e-9 and abs(w[0].sum() - 1.0) < 1e-9
+    assert abs(w[1].max() - 1.0) < 1e-9 and abs(w[1].sum() - 1.0) < 1e-9
+    assert np.allclose(w[2], 1.0 / lib["n"])
+    assert not np.allclose(w[0], w[1])
 
 
 def test_signature_shape_and_stats():
