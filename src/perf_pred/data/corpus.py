@@ -5,6 +5,7 @@ Output: ``schemas.ProgressSeries``, ``schemas.SeriesPair``, and ``ProbeBank``.
 
 All on-disk key knowledge lives in ``npz_io``; this module is a pure loader.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -29,7 +30,9 @@ def load_series(path: Path, T: int = 32) -> tuple[ProgressSeries, dict]:
     return read_progress(path, T)
 
 
-def load_corpus(npz_root: Path, machine: str, hybrid: bool) -> dict[str, tuple[ProgressSeries, dict]]:
+def load_corpus(
+    npz_root: Path, machine: str, hybrid: bool
+) -> dict[str, tuple[ProgressSeries, dict]]:
     out = {}
     pattern = "hybrid_cfg*.npz" if hybrid else "*_cfg*.npz"
     for f in sorted((npz_root / machine).glob(pattern)):
@@ -38,7 +41,10 @@ def load_corpus(npz_root: Path, machine: str, hybrid: bool) -> dict[str, tuple[P
 
 
 def load_pairs_corpus(
-    npz_root: Path, hybrid: bool, src_machine: str = SRC_MACHINE, dst_machine: str = DST_MACHINE
+    npz_root: Path,
+    hybrid: bool,
+    src_machine: str = SRC_MACHINE,
+    dst_machine: str = DST_MACHINE,
 ) -> list[SeriesPair]:
     src = load_corpus(npz_root, src_machine, hybrid)
     dst = load_corpus(npz_root, dst_machine, hybrid)

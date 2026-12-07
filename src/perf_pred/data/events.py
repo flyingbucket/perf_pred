@@ -1,4 +1,5 @@
 """Event-name normalization shared by prep and progress reparameterization."""
+
 from __future__ import annotations
 
 import re

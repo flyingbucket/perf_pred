@@ -3,6 +3,7 @@
 L = L_mag + lam * L_shape. Normalized-histogram KL alone is magnitude-blind
 and is never used by itself. See plans/2.minmal_demo.md step 5 for formulas.
 """
+
 from __future__ import annotations
 
 import torch
@@ -27,7 +28,9 @@ def demo_loss(
     w = torch.ones_like(c) if weight is None else weight
     cw, chw = c * w, c_hat * w
 
-    per_bin = F.huber_loss(pred_rates_log1p, torch.log1p(gt_rates), reduction="none", delta=HUBER_DELTA)
+    per_bin = F.huber_loss(
+        pred_rates_log1p, torch.log1p(gt_rates), reduction="none", delta=HUBER_DELTA
+    )
     mag_bin = (per_bin * w).sum() / w.sum().clamp_min(1)
     tot_hat = torch.log(chw.sum(dim=-1) + EPS)
     tot_gt = torch.log(cw.sum(dim=-1) + EPS)

@@ -1,4 +1,5 @@
 """Task 4 tests: pair dataset, benchmark split, masks."""
+
 from pathlib import Path
 
 import numpy as np
@@ -31,7 +32,13 @@ def fake_pairs(n: int):
     from perf_pred.data.dataset import Pair
 
     return [
-        Pair(src=_ps(i), dst=_ps(i + 100), cond=np.zeros(40), benchmark=f"b{i:02d}", size="ref")
+        Pair(
+            src=_ps(i),
+            dst=_ps(i + 100),
+            cond=np.zeros(40),
+            benchmark=f"b{i:02d}",
+            size="ref",
+        )
         for i in range(n)
     ]
 
@@ -43,7 +50,13 @@ def fake_pairs_with_sizes():
     for i in range(20):
         for size in ("ref", "test"):
             ps.append(
-                Pair(src=_ps(i), dst=_ps(i + 100), cond=np.zeros(40), benchmark=f"b{i:02d}", size=size)
+                Pair(
+                    src=_ps(i),
+                    dst=_ps(i + 100),
+                    cond=np.zeros(40),
+                    benchmark=f"b{i:02d}",
+                    size=size,
+                )
             )
     return ps
 
@@ -87,7 +100,11 @@ def test_pair_micros_loaded_and_missing_zero(tmp_path):
     mdir = mroot / bench / "m1"
     mdir.mkdir(parents=True)
     t0 = 1_000_000_000
-    for group, evs in [("base", CHANNELS[:4]), ("cache", CHANNELS[4:6]), ("tlb", CHANNELS[6:])]:
+    for group, evs in [
+        ("base", CHANNELS[:4]),
+        ("cache", CHANNELS[4:6]),
+        ("tlb", CHANNELS[6:]),
+    ]:
         rows = [
             {
                 "machine": "magi_desktop",
@@ -108,7 +125,9 @@ def test_pair_micros_loaded_and_missing_zero(tmp_path):
             for j in range(200)
         ]
         pl.DataFrame(rows).write_parquet(mdir / f"{group}.parquet")
-    (mdir / "meta.json").write_text(json.dumps({"micro_id": "m1", "status": "valid", "duration_s": 20.0}))
+    (mdir / "meta.json").write_text(
+        json.dumps({"micro_id": "m1", "status": "valid", "duration_s": 20.0})
+    )
     (mroot / bench / "manifest.json").write_text(json.dumps({"micros": ["m1"]}))
     m = build_manifest(PROCESSED)
     pairs = load_pairs(m, PROCESSED, T=128, micro_root=mroot)

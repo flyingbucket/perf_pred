@@ -1,4 +1,5 @@
 """Task 2 tests: progress-axis reparameterization."""
+
 import numpy as np
 import polars as pl
 
@@ -47,7 +48,9 @@ def synthetic_df_with_instruction_plateau() -> pl.DataFrame:
 
 
 def total_counts(df: pl.DataFrame) -> np.ndarray:
-    d = df.with_columns(pl.col("event").map_elements(norm_event, return_dtype=pl.String).alias("ev"))
+    d = df.with_columns(
+        pl.col("event").map_elements(norm_event, return_dtype=pl.String).alias("ev")
+    )
     g = d.group_by("ev").agg(pl.col("value").sum().alias("s"))
     m = dict(zip(g["ev"], g["s"]))
     return np.array([m[c] for c in CHANNELS], dtype=float)
@@ -72,7 +75,9 @@ def test_single_sample_channel_uses_seconds_not_nanoseconds():
 def test_count_conservation():
     df = synthetic_df()
     ps = to_progress(df, CHANNELS, T=T)
-    assert np.allclose((ps.rates * ps.durations).sum(axis=1), total_counts(df), rtol=1e-9)
+    assert np.allclose(
+        (ps.rates * ps.durations).sum(axis=1), total_counts(df), rtol=1e-9
+    )
 
 
 def test_shape_and_positive_durations():

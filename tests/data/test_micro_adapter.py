@@ -1,4 +1,5 @@
 """Adapter tests: perf_data processed micro parquet -> npz progress series."""
+
 import json
 
 import numpy as np
@@ -13,7 +14,11 @@ def test_build_micro_npz_per_config(tmp_path):
     proc.mkdir(parents=True)
     t0 = 1_000_000_000
     rows = []
-    for group, evs in [("base", CHANNELS[:4]), ("cache", CHANNELS[4:6]), ("tlb", CHANNELS[6:])]:
+    for group, evs in [
+        ("base", CHANNELS[:4]),
+        ("cache", CHANNELS[4:6]),
+        ("tlb", CHANNELS[6:]),
+    ]:
         for ev in evs:
             for j in range(200):
                 rows.append(
@@ -35,7 +40,21 @@ def test_build_micro_npz_per_config(tmp_path):
                 )
     pl.DataFrame(rows).write_parquet(proc / "chase_cfg000_r.parquet")
     report = tmp_path / "report.json"
-    report.write_text(json.dumps({"results": [{"idx": 0, "family": "chase_r", "knobs": [3, 0, 0], "loops": 100, "gate": "valid"}]}))
+    report.write_text(
+        json.dumps(
+            {
+                "results": [
+                    {
+                        "idx": 0,
+                        "family": "chase_r",
+                        "knobs": [3, 0, 0],
+                        "loops": 100,
+                        "gate": "valid",
+                    }
+                ]
+            }
+        )
+    )
     out = tmp_path / "npz"
     res = build_micro_npz(tmp_path / "processed", report, out)
     assert res["configs"] == 1

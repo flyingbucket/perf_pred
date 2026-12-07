@@ -4,6 +4,7 @@ Each run owns experiments/<model>/<stamp>-<slug>/ with config.json, run.json,
 checkpoints, tb/ and report.md.  Hyperparameters come from a hand-written TOML
 config; git state is detected at run start and stored in run.json.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -62,7 +63,9 @@ class RunCfg:
     seed: int = 42
     T: int = 128
     processed: Path = Path("data/processed")
-    raw_desktop: Path = Path.home() / "CODE/perf_data/data/raw/magi_desktop/gcc16_native_base"
+    raw_desktop: Path = (
+        Path.home() / "CODE/perf_data/data/raw/magi_desktop/gcc16_native_base"
+    )
     noise_benchmarks: tuple[str, ...] = ("505.mcf_r",)
     bidirectional: bool = True
     pilot_benchmarks: tuple[str, ...] | None = None
@@ -95,12 +98,16 @@ def _slice(batch: dict[str, torch.Tensor], i: int) -> dict[str, torch.Tensor]:
     return {k: v[i : i + 1] for k, v in batch.items()}
 
 
-def _eval_model(model, batch: dict[str, torch.Tensor], lam: float, zero_micros: bool = False) -> float:
+def _eval_model(
+    model, batch: dict[str, torch.Tensor], lam: float, zero_micros: bool = False
+) -> float:
     micros = torch.zeros_like(batch["micros"]) if zero_micros else batch["micros"]
     with torch.no_grad():
         dr, dd = model(batch["x"], batch["cond"], micros)
         pr, pd = reconstruct(batch["x"], dr, dd)
-        total, _, _ = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"])
+        total, _, _ = demo_loss(
+            pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"]
+        )
     return float(total)
 
 
@@ -110,6 +117,7 @@ def _noise_floor(cfg: RunCfg) -> dict | None:
         base = cfg.raw_desktop / bench / "ref"
         if not base.exists():
             continue
+
         def single_runs(rep: str) -> list[Path]:
             return [
                 d
@@ -121,7 +129,9 @@ def _noise_floor(cfg: RunCfg) -> dict | None:
             continue
         dfs = {}
         for rep in ("r01", "r02"):
-            dfs[rep] = pl.concat([pl.read_csv(d / "stat.csv") for d in single_runs(rep)])
+            dfs[rep] = pl.concat(
+                [pl.read_csv(d / "stat.csv") for d in single_runs(rep)]
+            )
         a = to_progress(dfs["r01"], CHANNELS, cfg.T)
         b = to_progress(dfs["r02"], CHANNELS, cfg.T)
         acc.append(metrics(_pred_from_series(a), _pred_from_series(b), pair_mask(b)))
@@ -140,7 +150,9 @@ def _micro_inventory(micro_root: Path) -> list[str]:
             meta = bdir / mid / "meta.json"
             if meta.exists():
                 m = json.loads(meta.read_text())
-                lines.append(f"- {bdir.name}/{mid}: {m['duration_s']:.1f}s {m['status']}")
+                lines.append(
+                    f"- {bdir.name}/{mid}: {m['duration_s']:.1f}s {m['status']}"
+                )
             else:
                 lines.append(f"- {bdir.name}/{mid}: missing meta")
     return lines or ["- none"]
@@ -161,7 +173,11 @@ def run(cfg: RunCfg) -> Report:
     pairs = load_pairs(manifest, cfg.processed, cfg.T, cfg.micro_root)
     if cfg.pilot_benchmarks:
         pairs = [p for p in pairs if p.benchmark in cfg.pilot_benchmarks]
-    n_test = max(2, len({p.benchmark for p in pairs}) // 2 - 1) if cfg.pilot_benchmarks else 6
+    n_test = (
+        max(2, len({p.benchmark for p in pairs}) // 2 - 1)
+        if cfg.pilot_benchmarks
+        else 6
+    )
     train, test = split_by_benchmark(pairs, n_test=n_test, seed=cfg.seed)
     # early stopping uses a validation carve-out of train benchmarks, never test
     tb = sorted({p.benchmark for p in train})
@@ -184,15 +200,36 @@ def run(cfg: RunCfg) -> Report:
 
     rows = {}
     aff_fwd = fit_affine(fit)
-    aff_rev = fit_affine([Pair(src=p.dst, dst=p.src, cond=p.cond, benchmark=p.benchmark, size=p.size) for p in fit])
+    aff_rev = fit_affine(
+        [
+            Pair(src=p.dst, dst=p.src, cond=p.cond, benchmark=p.benchmark, size=p.size)
+            for p in fit
+        ]
+    )
     base_acc = {"identity": [], "affine": []}
     for p in test:
         for rev in (False, True):
             src, dst = (p.dst, p.src) if rev else (p.src, p.dst)
             gt = _pred_from_series(dst)
             w = pair_mask(dst)
-            base_acc["identity"].append(metrics(identity(Pair(src=src, dst=dst, cond=p.cond, benchmark=p.benchmark, size=p.size)), gt, w))
-            pr = (aff_rev if rev else aff_fwd).predict(Pair(src=src, dst=dst, cond=p.cond, benchmark=p.benchmark, size=p.size))
+            base_acc["identity"].append(
+                metrics(
+                    identity(
+                        Pair(
+                            src=src,
+                            dst=dst,
+                            cond=p.cond,
+                            benchmark=p.benchmark,
+                            size=p.size,
+                        )
+                    ),
+                    gt,
+                    w,
+                )
+            )
+            pr = (aff_rev if rev else aff_fwd).predict(
+                Pair(src=src, dst=dst, cond=p.cond, benchmark=p.benchmark, size=p.size)
+            )
             base_acc["affine"].append(metrics(pr, gt, w))
     for name, acc in base_acc.items():
         rows[name] = {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
@@ -204,7 +241,9 @@ def run(cfg: RunCfg) -> Report:
     )
     for label, use_micros, lam in jobs:
         model = ProgressCNN(cond_dim=cond_dim, T=cfg.T)
-        opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+        opt = torch.optim.Adam(
+            model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay
+        )
         best, best_epoch, bad = float("inf"), 0, 0
         best_state = None
         tr_loader = loader(tr_ds, cfg.batch_size, shuffle=True, seed=cfg.seed)
@@ -212,17 +251,23 @@ def run(cfg: RunCfg) -> Report:
             model.train()
             tot = 0.0
             for batch in tr_loader:
-                micros = batch["micros"] if use_micros else torch.zeros_like(batch["micros"])
+                micros = (
+                    batch["micros"] if use_micros else torch.zeros_like(batch["micros"])
+                )
                 dr, dd = model(batch["x"], batch["cond"], micros)
                 pr, pd = reconstruct(batch["x"], dr, dd)
-                loss, mag, shape = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"])
+                loss, mag, shape = demo_loss(
+                    pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"]
+                )
                 opt.zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 opt.step()
                 tot += float(loss.detach())
             ev = _eval_model(model, va_t, lam, zero_micros=not use_micros)
-            writer.add_scalar(f"{label}/train_loss", tot / max(1, n // cfg.batch_size), epoch)
+            writer.add_scalar(
+                f"{label}/train_loss", tot / max(1, n // cfg.batch_size), epoch
+            )
             writer.add_scalar(f"{label}/val_loss", ev, epoch)
             if ev < best - 1e-6:
                 best, best_epoch, bad = ev, epoch, 0
@@ -238,25 +283,42 @@ def run(cfg: RunCfg) -> Report:
         with torch.no_grad():
             for i in range(te_t["x"].shape[0]):
                 batch = _slice(te_t, i)
-                micros = batch["micros"] if use_micros else torch.zeros_like(batch["micros"])
+                micros = (
+                    batch["micros"] if use_micros else torch.zeros_like(batch["micros"])
+                )
                 dr, dd = model(batch["x"], batch["cond"], micros)
                 pr, pd = reconstruct(batch["x"], dr, dd)
                 pred = Pred(
                     rates=torch.expm1(pr[0]).clamp_min(0).numpy(),
                     durations=torch.exp(pd[0]).numpy(),
                 )
-                acc.append(metrics(pred, Pred(rates=batch["gr"][0].numpy(), durations=batch["gd"][0].numpy()), batch["mask"][0]))
+                acc.append(
+                    metrics(
+                        pred,
+                        Pred(
+                            rates=batch["gr"][0].numpy(),
+                            durations=batch["gd"][0].numpy(),
+                        ),
+                        batch["mask"][0],
+                    )
+                )
         rows[label] = {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
         writer.add_scalars("final/log1p_rmse", {label: rows[label]["log1p_rmse"]}, 0)
 
     noise = _noise_floor(cfg)
-    dropped = [f"{p['benchmark']}/{p['size']}: {p['dropped_reason']}" for p in manifest.pairs if p["dropped_reason"]]
+    dropped = [
+        f"{p['benchmark']}/{p['size']}: {p['dropped_reason']}"
+        for p in manifest.pairs
+        if p["dropped_reason"]
+    ]
     lines = [
         "# Minimal demo report",
         "",
         f"run_id: {run_id}",
         f"model: {cfg.model}/{cfg.slug}"
-        + (f" (code {run_meta['git']['short']}{' dirty' if run_meta['git']['dirty'] else ''})"),
+        + (
+            f" (code {run_meta['git']['short']}{' dirty' if run_meta['git']['dirty'] else ''})"
+        ),
         "primary direction: magi_tp -> magi_desktop"
         + (" (bidirectional training)" if cfg.bidirectional else " (single direction)"),
         f"pairs: {len(pairs)} usable, {len(dropped)} dropped; T={cfg.T}; seed={cfg.seed}",
@@ -264,7 +326,9 @@ def run(cfg: RunCfg) -> Report:
         f"held-out benchmarks ({len({p.benchmark for p in test})}): {sorted({p.benchmark for p in test})}",
         f"early-stop validation benchmarks ({len(val_benchs)}): {sorted(val_benchs)}",
         "All metrics below are computed only on held-out benchmarks, "
-        + ("both directions." if cfg.bidirectional else "single direction tp->desktop."),
+        + (
+            "both directions." if cfg.bidirectional else "single direction tp->desktop."
+        ),
         "",
         "## Dropped pairs",
         *[f"- {d}" for d in dropped],
@@ -305,7 +369,9 @@ def main() -> None:
     ap.add_argument("--config", type=Path, default=None, help="TOML run config")
     ap.add_argument("--model", type=str, default=None)
     ap.add_argument("--slug", type=str, default=None)
-    ap.add_argument("--stamp", type=str, default=None, help="UTC run stamp; defaults to now")
+    ap.add_argument(
+        "--stamp", type=str, default=None, help="UTC run stamp; defaults to now"
+    )
     ap.add_argument("--epochs", type=int, default=None)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--run-root", type=Path, default=None)

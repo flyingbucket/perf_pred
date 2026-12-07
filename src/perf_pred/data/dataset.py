@@ -9,6 +9,7 @@ This is the big-program branch of the data DAG::
     Manifest + parquet -> pairs_from_manifest -> Pair
     Pair -> model_input / pair_mask / cond_stats -> numpy arrays
 """
+
 from __future__ import annotations
 
 import json
@@ -48,7 +49,10 @@ def _load_micros(micro_root: Path, benchmark: str, T_m: int = 32) -> np.ndarray:
         i
         for i in ids
         if (micro_root / benchmark / i / "meta.json").exists()
-        and all((micro_root / benchmark / i / f"{g}.parquet").exists() for g in ("base", "cache", "tlb"))
+        and all(
+            (micro_root / benchmark / i / f"{g}.parquet").exists()
+            for g in ("base", "cache", "tlb")
+        )
     ]
     series = [load_micro_series(micro_root / benchmark / i, T_m) for i in ids]
     if not series:
@@ -70,13 +74,21 @@ def pairs_from_manifest(
         if p["dropped_reason"]:
             continue
         # primary direction: magi_tp -> magi_desktop (plan 3)
-        src_df = pl.read_parquet(processed_dir / "magi_tp" / f"{p['benchmark']}_{p['size']}.parquet")
-        dst_df = pl.read_parquet(processed_dir / "magi_desktop" / f"{p['benchmark']}_{p['size']}.parquet")
+        src_df = pl.read_parquet(
+            processed_dir / "magi_tp" / f"{p['benchmark']}_{p['size']}.parquet"
+        )
+        dst_df = pl.read_parquet(
+            processed_dir / "magi_desktop" / f"{p['benchmark']}_{p['size']}.parquet"
+        )
         src = progress_from_parquet(
-            src_df.filter(pl.col("run_id").is_in(list(p["dst_run_ids"].values()))), CHANNELS, T
+            src_df.filter(pl.col("run_id").is_in(list(p["dst_run_ids"].values()))),
+            CHANNELS,
+            T,
         )
         dst = progress_from_parquet(
-            dst_df.filter(pl.col("run_id").is_in(list(p["src_run_ids"].values()))), CHANNELS, T
+            dst_df.filter(pl.col("run_id").is_in(list(p["src_run_ids"].values()))),
+            CHANNELS,
+            T,
         )
         pairs.append(
             Pair(
@@ -95,7 +107,9 @@ def pairs_from_manifest(
 load_pairs = pairs_from_manifest
 
 
-def split_by_benchmark(pairs: list[Pair], n_test: int, seed: int) -> tuple[list[Pair], list[Pair]]:
+def split_by_benchmark(
+    pairs: list[Pair], n_test: int, seed: int
+) -> tuple[list[Pair], list[Pair]]:
     benchs = sorted({p.benchmark for p in pairs})
     rng = np.random.default_rng(seed)
     rng.shuffle(benchs)

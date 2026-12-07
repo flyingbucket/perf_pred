@@ -3,6 +3,7 @@
 New code imports descriptors from ``features`` and library helpers from
 ``probe_library``.  Re-exports keep plan 6 call sites and tests unchanged.
 """
+
 from __future__ import annotations
 
 from perf_pred.data.features import (

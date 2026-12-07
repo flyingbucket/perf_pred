@@ -1,4 +1,5 @@
 """Plan 3 tests: micro benchmark collection harness."""
+
 import numpy as np
 import polars as pl
 
@@ -18,7 +19,9 @@ def test_parse_perf_csv_counts_and_timestamps(tmp_path):
     df = parse_perf_csv(p, run_id="micro_x_base", group="base")
     assert df.height == 4
     assert df.filter(pl.col("event") == "cycles")["value"].sum() == 3000
-    t = df.filter(pl.col("event") == "cycles").sort("timestamp_mono_ns")["timestamp_mono_ns"]
+    t = df.filter(pl.col("event") == "cycles").sort("timestamp_mono_ns")[
+        "timestamp_mono_ns"
+    ]
     assert t[1] - t[0] == 100_000_000
     assert (df["enabled_ns"] == df["running_ns"]).all()
     assert df["machine"][0] == "magi_desktop"
@@ -34,8 +37,14 @@ def test_load_micro_series_shape(tmp_path):
     t0 = 1_000_000_000
     for gi, group in enumerate(["base", "cache", "tlb"]):
         rows = []
-        evs = CHANNELS[:4] if group == "base" else (
-            ["l1-dcache-loads:u", "l1-dcache-load-misses:u"] if group == "cache" else ["dtlb-load-misses:u"]
+        evs = (
+            CHANNELS[:4]
+            if group == "base"
+            else (
+                ["l1-dcache-loads:u", "l1-dcache-load-misses:u"]
+                if group == "cache"
+                else ["dtlb-load-misses:u"]
+            )
         )
         for ev in evs:
             for j in range(200):

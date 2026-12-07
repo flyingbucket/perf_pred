@@ -21,6 +21,7 @@ The ``git`` block in ``run.json`` is never written by hand: it is detected
 from the working tree at run start, so a checkpoint always has a code
 version even when the model directory name stays the same.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -45,7 +46,9 @@ def git_state(cwd: Path | str = Path(".")) -> dict[str, Any]:
     """Current HEAD, branch and tracked-file dirtiness of the working tree."""
 
     def _git(*args: str) -> str:
-        proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True)
+        proc = subprocess.run(
+            ["git", *args], cwd=str(cwd), capture_output=True, text=True
+        )
         return proc.stdout.strip() if proc.returncode == 0 else ""
 
     sha = _git("rev-parse", "HEAD")
@@ -121,7 +124,9 @@ def build_cfg(cls: type, params: dict[str, Any]) -> Any:
     known = {f.name for f in fields(cls)}
     unknown = sorted(set(params) - known)
     if unknown:
-        raise ValueError(f"{cls.__name__}: unknown config key(s) {unknown}; known keys: {sorted(known)}")
+        raise ValueError(
+            f"{cls.__name__}: unknown config key(s) {unknown}; known keys: {sorted(known)}"
+        )
     return cls(**{k: _coerce(v, hints.get(k)) for k, v in params.items()})
 
 
@@ -141,7 +146,9 @@ def write_run_meta(
         "started_at": datetime.now(timezone.utc).isoformat(),
         "git": git_state(),
         "config_file": str(config_path) if config_path else None,
-        "config_sha256": file_sha256(config_path) if config_path and Path(config_path).exists() else None,
+        "config_sha256": file_sha256(config_path)
+        if config_path and Path(config_path).exists()
+        else None,
         "command": list(command if command is not None else sys.argv),
     }
     (run_dir / "run.json").write_text(json.dumps(meta, indent=2, default=str))
@@ -166,7 +173,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--stamp", default=None)
     args = ap.parse_args(argv)
     meta, _params = load_run_config(args.config)
-    print(run_dir(args.run_root, meta["model"], meta["slug"], args.stamp or default_stamp()))
+    print(
+        run_dir(
+            args.run_root, meta["model"], meta["slug"], args.stamp or default_stamp()
+        )
+    )
 
 
 if __name__ == "__main__":

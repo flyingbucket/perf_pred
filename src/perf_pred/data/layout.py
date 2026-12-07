@@ -3,6 +3,7 @@
 Every ``data/...`` path used by a stage lives here.  Tests and alternate hosts
 can construct a ``DataLayout`` with temporary roots instead of editing code.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass

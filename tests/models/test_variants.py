@@ -1,9 +1,22 @@
 """Model registry: five reported variants, ranker is the main model."""
-from perf_pred.models.variants import BASELINES, MAIN_VARIANT, TRAINED_VARIANTS, VARIANTS
+
+from perf_pred.models.variants import (
+    BASELINES,
+    MAIN_VARIANT,
+    TRAINED_VARIANTS,
+    VARIANTS,
+)
 
 
 def test_registry_covers_requested_variants():
-    assert set(VARIANTS) == {"identity", "affine", "scratch", "uniform", "ranker", "pure-uniform"}
+    assert set(VARIANTS) == {
+        "identity",
+        "affine",
+        "scratch",
+        "uniform",
+        "ranker",
+        "pure-uniform",
+    }
     assert MAIN_VARIANT == "ranker"
     assert set(BASELINES) == {"identity", "affine"}
     assert TRAINED_VARIANTS == ("scratch", "uniform", "ranker")

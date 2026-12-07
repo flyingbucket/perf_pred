@@ -1,4 +1,5 @@
 """Task 5 tests: identity and per-channel log-affine baselines."""
+
 import numpy as np
 
 from perf_pred.models.baselines import fit_affine, identity
@@ -23,7 +24,16 @@ def pair_fixture() -> Pair:
 
 
 def train_fixture() -> list[Pair]:
-    return [Pair(src=_ps(i), dst=_ps(i + 50), cond=np.zeros(40), benchmark=f"b{i}", size="ref") for i in range(4)]
+    return [
+        Pair(
+            src=_ps(i),
+            dst=_ps(i + 50),
+            cond=np.zeros(40),
+            benchmark=f"b{i}",
+            size="ref",
+        )
+        for i in range(4)
+    ]
 
 
 def test_identity_returns_source():

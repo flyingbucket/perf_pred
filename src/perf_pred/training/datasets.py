@@ -15,6 +15,7 @@ Samples are dictionaries with a fixed key set:
     probes (L,7,Tm)  shared probe bank, attached once per batch
     micros (M,7,32)  legacy per-benchmark micro series (demo only)
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -55,7 +56,9 @@ def condition_vector() -> np.ndarray:
     return normalize_cond(cond_vector())
 
 
-def probe_weights(pairs: list[SeriesPair], library: dict | None, n_probes: int) -> np.ndarray:
+def probe_weights(
+    pairs: list[SeriesPair], library: dict | None, n_probes: int
+) -> np.ndarray:
     """Per-program probe weights for stage 1.
 
     Uniform weights give the encoder the same input for every program.  Hybrid
@@ -113,7 +116,9 @@ class PairDataset(Dataset):
         self.sig_stats = sig_stats
         self.probes = _tensor(probes) if probes is not None else None
         self.weights = (
-            probe_weights(pairs, library, probes.shape[0]) if probes is not None else None
+            probe_weights(pairs, library, probes.shape[0])
+            if probes is not None
+            else None
         )
 
     def __len__(self) -> int:
@@ -141,16 +146,24 @@ class RankerDataset(Dataset):
         mean, std = sig_stats
         n_l = library["n"]
         uniform = np.full(n_l, 1.0 / n_l)
-        self.sig = np.stack([(signature(p.src) - mean) / std for p in pairs]).astype(np.float32)
+        self.sig = np.stack([(signature(p.src) - mean) / std for p in pairs]).astype(
+            np.float32
+        )
         self.target = np.stack(
-            [composition_target(p.shares, library) if p.shares else uniform for p in pairs]
+            [
+                composition_target(p.shares, library) if p.shares else uniform
+                for p in pairs
+            ]
         ).astype(np.float32)
 
     def __len__(self) -> int:
         return len(self.sig)
 
     def __getitem__(self, i: int) -> dict[str, Tensor]:
-        return {"sig": torch.from_numpy(self.sig[i]), "target": torch.from_numpy(self.target[i])}
+        return {
+            "sig": torch.from_numpy(self.sig[i]),
+            "target": torch.from_numpy(self.target[i]),
+        }
 
 
 class LegacyPairDataset(Dataset):
@@ -183,7 +196,9 @@ def _pad_micros(items: list[Tensor]) -> Tensor:
 
 def collate(samples: list[dict[str, Tensor]]) -> dict[str, Tensor]:
     """Stack per-sample tensors; keep the shared probe bank in one copy."""
-    batch = {k: torch.stack([s[k] for s in samples]) for k in _STACKED if k in samples[0]}
+    batch = {
+        k: torch.stack([s[k] for s in samples]) for k in _STACKED if k in samples[0]
+    }
     if "micros" in samples[0]:
         batch["micros"] = _pad_micros([s["micros"] for s in samples])
     if "probes" in samples[0]:

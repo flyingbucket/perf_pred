@@ -12,6 +12,7 @@ Run after the adapter::
 
     uv run python -m perf_pred.audit.probe_audit
 """
+
 from __future__ import annotations
 
 import json
@@ -19,7 +20,12 @@ from pathlib import Path
 
 import numpy as np
 
-from perf_pred.data.corpus import DST_MACHINE, SRC_MACHINE, load_corpus, load_pairs_corpus
+from perf_pred.data.corpus import (
+    DST_MACHINE,
+    SRC_MACHINE,
+    load_corpus,
+    load_pairs_corpus,
+)
 from perf_pred.data.dataset import load_pairs
 from perf_pred.data.features import apply_signature_stats, signature, signature_stats
 from perf_pred.data.prep import build_manifest
@@ -32,14 +38,19 @@ def _nearest(query: np.ndarray, cloud: np.ndarray) -> np.ndarray:
 
 
 def audit(library_path: Path, npz_root: Path, processed: Path, out_path: Path) -> dict:
-    library = load_library(library_path) if library_path.exists() else build_library(library_path)
+    library = (
+        load_library(library_path)
+        if library_path.exists()
+        else build_library(library_path)
+    )
     probes = library["probes"]
 
     pure = {
         m: load_corpus(npz_root, m, hybrid=False) for m in (SRC_MACHINE, DST_MACHINE)
     }
     big_pairs = [
-        p for p in load_pairs(build_manifest(processed), processed, T=128)
+        p
+        for p in load_pairs(build_manifest(processed), processed, T=128)
         if p.benchmark
     ]
 
@@ -72,7 +83,9 @@ def audit(library_path: Path, npz_root: Path, processed: Path, out_path: Path) -
         machine_gap[probe["name"]] = float(np.linalg.norm(a_s - b_s))
 
     names = sorted(probe_sigs)
-    cloud = np.stack([probe_sigs[n] for n in names]) if names else np.zeros((0, len(mean)))
+    cloud = (
+        np.stack([probe_sigs[n] for n in names]) if names else np.zeros((0, len(mean)))
+    )
     if len(names) > 1:
         dm = np.linalg.norm(cloud[:, None, :] - cloud[None, :, :], axis=-1)
         np.fill_diagonal(dm, np.inf)
@@ -112,10 +125,14 @@ def audit(library_path: Path, npz_root: Path, processed: Path, out_path: Path) -
         "big_pairs": len(big_pairs),
         "pure_configs_per_machine": {m: len(c) for m, c in pure.items()},
         "pure_cloud_nn_distance_median": pure_scale,
-        "probe_nearest_neighbor_min": float(nearest_probe.min()) if len(nearest_probe) else None,
+        "probe_nearest_neighbor_min": float(nearest_probe.min())
+        if len(nearest_probe)
+        else None,
         "redundant_pairs": redundant,
         "machine_gap_min": min(machine_gap.values()) if machine_gap else None,
-        "machine_gap_mean": float(np.mean(list(machine_gap.values()))) if machine_gap else None,
+        "machine_gap_mean": float(np.mean(list(machine_gap.values())))
+        if machine_gap
+        else None,
         "coverage_ratio_mean": float(coverage_ratio.mean()),
         "coverage_ratio_p90": float(np.percentile(coverage_ratio, 90)),
         "big_to_probe_distance_mean": float(d_probe.mean()),

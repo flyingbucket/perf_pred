@@ -4,6 +4,7 @@ Inputs are schemas from ``schemas.py``; this module owns no filesystem state
 except reading ``static.toml`` through ``vector``.  ``signature`` is a thin
 wrapper over ``ProgressSeries.signature`` so both call styles remain valid.
 """
+
 from __future__ import annotations
 
 import tomllib
@@ -36,8 +37,19 @@ FEATURE_ORDER = [
     "memory_total_kib",
     "numa_nodes",
 ]
-_LOG_FIELDS = {"l1d_size_kib", "l1i_size_kib", "l2_size_kib", "l3_size_kib", "memory_total_kib"}
-_CACHE_KEY = {"l1d": (1, "data"), "l1i": (1, "instruction"), "l2": (2, "unified"), "l3": (3, "unified")}
+_LOG_FIELDS = {
+    "l1d_size_kib",
+    "l1i_size_kib",
+    "l2_size_kib",
+    "l3_size_kib",
+    "memory_total_kib",
+}
+_CACHE_KEY = {
+    "l1d": (1, "data"),
+    "l1i": (1, "instruction"),
+    "l2": (2, "unified"),
+    "l3": (3, "unified"),
+}
 
 
 def vector(static_toml: Path) -> FloatArray:
@@ -59,7 +71,14 @@ def vector(static_toml: Path) -> FloatArray:
         raw[f"{prefix}_size_kib"] = c["size_kib"]
         raw[f"{prefix}_ways"] = c["ways"]
         raw[f"{prefix}_line_bytes"] = c["line_bytes"]
-    for f in ("physical_cores", "logical_cpus", "threads_per_core", "sockets", "max_mhz", "min_mhz"):
+    for f in (
+        "physical_cores",
+        "logical_cpus",
+        "threads_per_core",
+        "sockets",
+        "max_mhz",
+        "min_mhz",
+    ):
         raw[f] = cpu[f]
     raw["memory_total_kib"] = doc["memory"]["total_kib"]
     raw["numa_nodes"] = len(doc["memory"].get("numa", []))
@@ -73,13 +92,18 @@ def vector(static_toml: Path) -> FloatArray:
 def cond_vector(layout: DataLayout = DEFAULT_LAYOUT) -> FloatArray:
     """(40,) concatenated static vector: source (tp) then destination (desktop)."""
     return np.concatenate(
-        [vector(layout.machine_static("magi_tp")), vector(layout.machine_static("magi_desktop"))]
+        [
+            vector(layout.machine_static("magi_tp")),
+            vector(layout.machine_static("magi_desktop")),
+        ]
     )
 
 
-SIGNATURE_FEATURES = [f"mean_rate_{i}" for i in range(7)] + [
-    f"std_rate_{i}" for i in range(7)
-] + ["mean_log_dur", "std_log_dur"]
+SIGNATURE_FEATURES = (
+    [f"mean_rate_{i}" for i in range(7)]
+    + [f"std_rate_{i}" for i in range(7)]
+    + ["mean_log_dur", "std_log_dur"]
+)
 SIGNATURE_DIM = len(SIGNATURE_FEATURES)
 
 
@@ -93,6 +117,8 @@ def signature_stats(sigs: list[FloatArray]) -> SignatureStats:
     return SignatureStats(x.mean(axis=0), x.std(axis=0) + 1e-8)
 
 
-def apply_signature_stats(sigs: list[FloatArray], stats: SignatureStats) -> list[FloatArray]:
+def apply_signature_stats(
+    sigs: list[FloatArray], stats: SignatureStats
+) -> list[FloatArray]:
     mean, std = stats
     return [(s - mean) / std for s in sigs]

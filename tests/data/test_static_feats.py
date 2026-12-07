@@ -1,4 +1,5 @@
 """Task 3 tests: static hardware feature vector."""
+
 from pathlib import Path
 
 import numpy as np

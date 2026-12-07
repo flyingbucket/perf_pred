@@ -4,6 +4,7 @@ Residual parameterization: the network predicts deltas over the source
 series, so zero initialization reproduces the identity baseline and the
 target magnitude scale never has to be learned from scratch.
 """
+
 from __future__ import annotations
 
 import torch
@@ -64,14 +65,20 @@ class ProgressCNN(nn.Module):
         self.c1 = nn.Conv1d(8, 32, 7, padding=3)
         self.c2 = nn.Conv1d(32, 32, 7, padding=6, dilation=2)
         self.c3 = nn.Conv1d(32, 32, 7, padding=12, dilation=4)
-        self.f1, self.f2, self.f3 = FiLM(cond_dim, 32), FiLM(cond_dim, 32), FiLM(cond_dim, 32)
+        self.f1, self.f2, self.f3 = (
+            FiLM(cond_dim, 32),
+            FiLM(cond_dim, 32),
+            FiLM(cond_dim, 32),
+        )
         self.rate_head = nn.Conv1d(32, 6, 1)
         self.dur_head = nn.Conv1d(32, 1, 1)
         for head in (self.rate_head, self.dur_head):
             nn.init.zeros_(head.weight)
             nn.init.zeros_(head.bias)
 
-    def embed_probes(self, probe_series: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
+    def embed_probes(
+        self, probe_series: torch.Tensor, weights: torch.Tensor
+    ) -> torch.Tensor:
         """(B, L, 7, T_m) probe series and (B, L) weights -> (B, 32)."""
         if probe_series.numel() == 0 or probe_series.shape[1] == 0:
             return torch.zeros(probe_series.shape[0], 32, device=probe_series.device)

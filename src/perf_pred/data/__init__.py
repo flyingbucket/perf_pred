@@ -32,6 +32,7 @@ Static / signature branch::
     ProgressSeries --features.signature--> (16,)
     probe_library.build_library--> data/demo/probe_library.json
 """
+
 from __future__ import annotations
 
 from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS

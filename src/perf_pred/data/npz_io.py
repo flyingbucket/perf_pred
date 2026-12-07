@@ -9,6 +9,7 @@ This is the only place that knows the on-disk key schema::
 ``micro_adapter`` writes through this module and ``corpus`` reads through it,
 so the key names cannot drift between producer and consumer.
 """
+
 from __future__ import annotations
 
 import json

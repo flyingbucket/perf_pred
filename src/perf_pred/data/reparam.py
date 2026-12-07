@@ -4,6 +4,7 @@ New code should import from ``perf_pred.data.progress`` (transformation) and
 ``perf_pred.data.schemas`` (the ``ProgressSeries`` type).  The CLI is kept here
 so existing commands and tests continue to work.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -14,7 +15,12 @@ import numpy as np
 
 from perf_pred.data.channels import CHANNELS
 from perf_pred.data.prep import build_manifest
-from perf_pred.data.progress import _channel_points, _edge_times, progress_from_parquet, to_progress
+from perf_pred.data.progress import (
+    _channel_points,
+    _edge_times,
+    progress_from_parquet,
+    to_progress,
+)
 from perf_pred.data.schemas import ProgressSeries
 
 __all__ = [
@@ -27,7 +33,9 @@ __all__ = [
 ]
 
 
-def _sample_df(processed_dir: Path, machine: str, benchmark: str, size: str, run_ids: dict) -> "object":
+def _sample_df(
+    processed_dir: Path, machine: str, benchmark: str, size: str, run_ids: dict
+) -> "object":
     import polars as pl
 
     df = pl.read_parquet(processed_dir / machine / f"{benchmark}_{size}.parquet")
@@ -49,10 +57,22 @@ def main() -> None:
         if p["dropped_reason"]:
             continue
         src = progress_from_parquet(
-            _sample_df(args.processed, "magi_desktop", p["benchmark"], p["size"], p["src_run_ids"]), CHANNELS, args.T
+            _sample_df(
+                args.processed,
+                "magi_desktop",
+                p["benchmark"],
+                p["size"],
+                p["src_run_ids"],
+            ),
+            CHANNELS,
+            args.T,
         )
         dst = progress_from_parquet(
-            _sample_df(args.processed, "magi_tp", p["benchmark"], p["size"], p["dst_run_ids"]), CHANNELS, args.T
+            _sample_df(
+                args.processed, "magi_tp", p["benchmark"], p["size"], p["dst_run_ids"]
+            ),
+            CHANNELS,
+            args.T,
         )
         np.savez(
             args.out / f"{p['benchmark']}_{p['size']}.npz",

@@ -1,4 +1,5 @@
 """Model variants: the main ranker plus identity/affine/scratch/uniform baselines."""
+
 from perf_pred.models.baselines import AffineModel, Pred, fit_affine, identity
 from perf_pred.models.cnn import FiLM, MicroEncoder, ProgressCNN, reconstruct
 from perf_pred.models.ranker import Ranker

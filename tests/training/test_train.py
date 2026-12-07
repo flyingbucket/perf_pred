@@ -1,4 +1,5 @@
 """Task 7 tests: training loop produces report with baselines and ablation."""
+
 from pathlib import Path
 
 from perf_pred.training.train import RunCfg, run
@@ -40,7 +41,12 @@ def test_early_stop_validation_subset_of_train(tmp_path):
 
 def test_pilot_rows_and_direction(tmp_path):
     cfg = tiny_cfg(tmp_path)
-    cfg.pilot_benchmarks = ("505.mcf_r", "519.lbm_r", "520.omnetpp_r", "531.deepsjeng_r")
+    cfg.pilot_benchmarks = (
+        "505.mcf_r",
+        "519.lbm_r",
+        "520.omnetpp_r",
+        "531.deepsjeng_r",
+    )
     cfg.bidirectional = False
     rep = run(cfg)
     md = Path(rep.path).read_text()

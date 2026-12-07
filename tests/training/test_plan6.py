@@ -1,4 +1,5 @@
 """Plan 6 units: signature, probe targets, ranker conditioning, splits, smoke."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -37,8 +38,13 @@ def _ps(seed: int) -> ProgressSeries:
 
 
 def _series_pair(i: int, shares: dict | None = None) -> SeriesPair:
-    return SeriesPair(src=_ps(i), dst=_ps(i + 100), bench=f"hybrid_cfg{i:03d}_r",
-                      src_meta={"shares": shares or {}}, dst_meta={})
+    return SeriesPair(
+        src=_ps(i),
+        dst=_ps(i + 100),
+        bench=f"hybrid_cfg{i:03d}_r",
+        src_meta={"shares": shares or {}},
+        dst_meta={},
+    )
 
 
 def test_probe_bank_log1p_matches_model_input_scale(tmp_path):
@@ -55,7 +61,10 @@ def test_probe_bank_log1p_matches_model_input_scale(tmp_path):
         coverage=np.ones((7, 32)),
         meta=np.array(json.dumps({"i_total": 1.0})),
     )
-    lib = {"n": 1, "probes": [{"name": "probe", "fn": "fma", "bench": "probe_cfg000_r"}]}
+    lib = {
+        "n": 1,
+        "probes": [{"name": "probe", "fn": "fma", "bench": "probe_cfg000_r"}],
+    }
     bank, missing = load_probe_bank(tmp_path, lib, "magi_desktop")
     assert missing == []
     assert np.allclose(bank[0], np.log1p(raw))
@@ -120,12 +129,22 @@ def test_normalize_cond_keeps_constant_pattern():
 
 def test_split_big_keeps_benchmarks_disjoint():
     pairs = [
-        Pair(src=_ps(i), dst=_ps(i + 1), cond=np.zeros(40), benchmark=f"b{i // 2}", size="ref" if i % 2 == 0 else "test")
+        Pair(
+            src=_ps(i),
+            dst=_ps(i + 1),
+            cond=np.zeros(40),
+            benchmark=f"b{i // 2}",
+            size="ref" if i % 2 == 0 else "test",
+        )
         for i in range(48)
     ]
     tr, va, te = _split_big(pairs, n_test=6, n_val=3, seed=0)
     names = [set(p.benchmark for p in g) for g in (tr, va, te)]
-    assert not (names[0] & names[1]) and not (names[0] & names[2]) and not (names[1] & names[2])
+    assert (
+        not (names[0] & names[1])
+        and not (names[0] & names[2])
+        and not (names[1] & names[2])
+    )
     assert len(names[0] | names[1] | names[2]) == 24
 
 
@@ -167,10 +186,16 @@ def test_stage1_and_stage2_smoke(tmp_path):
 def test_plan_guard_rejects_mismatched_machines():
     ok = _series_pair(0, {"chase": 1.0})
     ok.dst_meta = {"composition": {"segments": [{"fn": 0, "params": [1, 0, 0]}]}}
-    ok.src_meta = {"composition": {"segments": [{"fn": 0, "params": [1, 0, 0]}]}, "shares": {"chase": 1.0}}
+    ok.src_meta = {
+        "composition": {"segments": [{"fn": 0, "params": [1, 0, 0]}]},
+        "shares": {"chase": 1.0},
+    }
     _check_plans([ok])
     bad = _series_pair(1, {"chase": 1.0})
-    bad.src_meta = {"composition": {"segments": [{"fn": 9, "params": [1, 0, 0]}]}, "shares": {"chase": 1.0}}
+    bad.src_meta = {
+        "composition": {"segments": [{"fn": 9, "params": [1, 0, 0]}]},
+        "shares": {"chase": 1.0},
+    }
     bad.dst_meta = {"composition": {"segments": [{"fn": 6, "params": [1, 0, 0]}]}}
     try:
         _check_plans([bad])

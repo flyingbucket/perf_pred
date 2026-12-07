@@ -3,6 +3,7 @@
 Same measurement contract as the big programs: single thread, pinned physical
 core, perf stat -I 100, no multiplexing, desktop event groups base/cache/tlb.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -69,16 +70,29 @@ def _events(group: str) -> str:
         return ",".join(tomllib.load(f)["events"])
 
 
-def collect_micro(bin_path: Path, micro_id: str, out_dir: Path, cores: list[int]) -> Path:
+def collect_micro(
+    bin_path: Path, micro_id: str, out_dir: Path, cores: list[int]
+) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     def one(i_group: tuple[int, str]) -> tuple[str, float]:
         i, group = i_group
         perf_out = out_dir / f"{group}.perf.csv"
         cmd = [
-            "perf", "stat", "-I", "100", "-x,", "-o", str(perf_out),
-            "-e", _events(group), "--",
-            "taskset", "-c", str(cores[i]), str(bin_path),
+            "perf",
+            "stat",
+            "-I",
+            "100",
+            "-x,",
+            "-o",
+            str(perf_out),
+            "-e",
+            _events(group),
+            "--",
+            "taskset",
+            "-c",
+            str(cores[i]),
+            str(bin_path),
         ]
         subprocess.run(cmd, check=True, capture_output=True)
         df = parse_perf_csv(perf_out, f"micro_{micro_id}_{group}", group)
@@ -97,7 +111,9 @@ def collect_micro(bin_path: Path, micro_id: str, out_dir: Path, cores: list[int]
         "durations_s": dict(results),
         "duration_s": max(durs),
         "cores": cores,
-        "status": "valid" if ok and all(duration_status(d) == "valid" for d in durs) else "invalid",
+        "status": "valid"
+        if ok and all(duration_status(d) == "valid" for d in durs)
+        else "invalid",
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     return out_dir

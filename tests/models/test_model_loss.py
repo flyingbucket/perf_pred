@@ -1,4 +1,5 @@
 """Task 6 tests: FiLM CNN shapes/budget and magnitude+shape loss pinning."""
+
 import numpy as np
 import torch
 
@@ -72,14 +73,18 @@ def test_forward_with_micros_shapes():
 
 def test_loss_penalizes_magnitude_with_identical_shape():
     gt_r, gt_d = gt_fixture()
-    total, mag, shape = demo_loss(torch.log1p(2 * gt_r), torch.log(gt_d), gt_r, gt_d, lam=0.1)
+    total, mag, shape = demo_loss(
+        torch.log1p(2 * gt_r), torch.log(gt_d), gt_r, gt_d, lam=0.1
+    )
     assert shape < 1e-3 and mag > 0.1
 
 
 def test_loss_penalizes_shape_with_identical_magnitude():
     gt_r, gt_d = gt_fixture()
     shuffled = gt_r[:, torch.randperm(128)]
-    total, mag, shape = demo_loss(torch.log1p(shuffled), torch.log(gt_d), gt_r, gt_d, lam=0.1)
+    total, mag, shape = demo_loss(
+        torch.log1p(shuffled), torch.log(gt_d), gt_r, gt_d, lam=0.1
+    )
     assert shape > 0.05
 
 
@@ -96,6 +101,10 @@ def test_weight_mask_ignores_masked_bins():
     bad = gt_r.clone()
     bad[2, 7] = 1e6
     good = gt_r.clone()
-    l_bad, _, _ = demo_loss(torch.log1p(bad), torch.log(gt_d), gt_r, gt_d, lam=0.1, weight=w)
-    l_good, _, _ = demo_loss(torch.log1p(good), torch.log(gt_d), gt_r, gt_d, lam=0.1, weight=w)
+    l_bad, _, _ = demo_loss(
+        torch.log1p(bad), torch.log(gt_d), gt_r, gt_d, lam=0.1, weight=w
+    )
+    l_good, _, _ = demo_loss(
+        torch.log1p(good), torch.log(gt_d), gt_r, gt_d, lam=0.1, weight=w
+    )
     assert torch.allclose(l_bad, l_good)

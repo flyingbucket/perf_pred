@@ -15,6 +15,7 @@ adapter plus the model.  One npz per machine/benchmark stores the (7, 32)
 progress series and a JSON meta blob.  Hybrid npz also stores the segment
 composition measured at collection time (ground-truth mixture label).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -75,7 +76,9 @@ def build_micro_npz(
     raw_dir: Path | None = None,
 ) -> dict:
     """Pure-axis grid -> npz/<machine>/<family>_cfgNNN.npz."""
-    report = json.loads(report_path.read_text()) if report_path.exists() else {"results": []}
+    report = (
+        json.loads(report_path.read_text()) if report_path.exists() else {"results": []}
+    )
     by_idx = {r["idx"]: r for r in report["results"]}
     target = out_dir / machine
     target.mkdir(parents=True, exist_ok=True)
@@ -114,7 +117,9 @@ def _composition_shares(doc: dict) -> dict:
     total = float(doc.get("total_ms") or sum(float(s.get("ms", 0)) for s in segs))
     shares: dict[str, float] = {}
     for s in segs:
-        shares[s["name"]] = shares.get(s["name"], 0.0) + float(s.get("ms", 0)) / max(total, 1.0)
+        shares[s["name"]] = shares.get(s["name"], 0.0) + float(s.get("ms", 0)) / max(
+            total, 1.0
+        )
     return {k: v for k, v in shares.items() if v > 0}
 
 
@@ -180,18 +185,30 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("command", choices=("pure", "hybrid", "compositions"))
     ap.add_argument("--processed", type=Path, default=DEFAULT_LAYOUT.processed)
-    ap.add_argument("--report", type=Path, default=DEFAULT_LAYOUT.demo / "micro_report_magi_desktop.json")
+    ap.add_argument(
+        "--report",
+        type=Path,
+        default=DEFAULT_LAYOUT.demo / "micro_report_magi_desktop.json",
+    )
     ap.add_argument("--out", type=Path, default=DEFAULT_LAYOUT.npz)
-    ap.add_argument("--composition-dir", type=Path, default=DEFAULT_LAYOUT.hybrid_composition)
+    ap.add_argument(
+        "--composition-dir", type=Path, default=DEFAULT_LAYOUT.hybrid_composition
+    )
     ap.add_argument("--raw-root", type=Path, default=DEFAULT_LAYOUT.raw)
     ap.add_argument("--machine", type=str, default="magi_desktop")
     ap.add_argument("--T", type=int, default=32)
     args = ap.parse_args()
     if args.command == "pure":
-        report = args.report.with_name(args.report.name.replace("magi_desktop", args.machine))
-        res = build_micro_npz(args.processed, report, args.out, args.machine, args.T, args.raw_root)
+        report = args.report.with_name(
+            args.report.name.replace("magi_desktop", args.machine)
+        )
+        res = build_micro_npz(
+            args.processed, report, args.out, args.machine, args.T, args.raw_root
+        )
     elif args.command == "hybrid":
-        res = build_hybrid_npz(args.processed, args.composition_dir, args.out, args.machine, args.T)
+        res = build_hybrid_npz(
+            args.processed, args.composition_dir, args.out, args.machine, args.T
+        )
     else:
         res = extract_compositions(args.raw_root, args.composition_dir, args.machine)
     print(json.dumps(res, indent=2))

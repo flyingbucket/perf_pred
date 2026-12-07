@@ -9,6 +9,7 @@ and reports held-out metrics plus a counterfactual probe-drop test.
 Loss, FiLM trunk, T=128 and the residual translation head are unchanged from
 plans 2/3.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -21,7 +22,12 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 from perf_pred.models.baselines import fit_affine, identity
-from perf_pred.data.corpus import DST_MACHINE, SRC_MACHINE, load_pairs_corpus, load_probe_bank
+from perf_pred.data.corpus import (
+    DST_MACHINE,
+    SRC_MACHINE,
+    load_pairs_corpus,
+    load_probe_bank,
+)
 from perf_pred.data.dataset import load_pairs, pair_mask
 from perf_pred.training.datasets import (
     PairDataset,
@@ -58,7 +64,9 @@ def _expand_probes(probes: torch.Tensor, b: int) -> torch.Tensor:
     return probes.unsqueeze(0).expand(b, -1, -1, -1)
 
 
-def _forward(model, t: dict[str, torch.Tensor], weights: torch.Tensor | None, use_probes: bool):
+def _forward(
+    model, t: dict[str, torch.Tensor], weights: torch.Tensor | None, use_probes: bool
+):
     b = t["x"].shape[0]
     ps = _expand_probes(t["probes"], b) if use_probes else None
     pw = weights if use_probes else None
@@ -76,8 +84,20 @@ def _check_plans(pairs: list[SeriesPair]) -> None:
 
     A shared RNG between planning and kernels made later segments diverge by
     machine speed; the fixed collector keeps them identical per seed."""
-    bad = [p.bench for p in pairs if _plan(p) != _plan(SeriesPair(
-        src=p.dst, dst=p.src, bench=p.bench, src_meta=p.dst_meta, dst_meta=p.src_meta))]
+    bad = [
+        p.bench
+        for p in pairs
+        if _plan(p)
+        != _plan(
+            SeriesPair(
+                src=p.dst,
+                dst=p.src,
+                bench=p.bench,
+                src_meta=p.dst_meta,
+                dst_meta=p.src_meta,
+            )
+        )
+    ]
     if bad:
         raise SystemExit(
             f"{len(bad)} hybrid pairs have mismatched segment plans across machines "
@@ -150,7 +170,9 @@ def train_stage1(
         total = 0.0
         for batch in tr_loader:
             pr, pd = _forward(model, batch, batch.get("weights"), use_probes)
-            loss, _, _ = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"])
+            loss, _, _ = demo_loss(
+                pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"]
+            )
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -201,7 +223,9 @@ def train_stage2(
         ent = -(t * torch.log(t + 1e-8)).sum(-1).mean()
         return float(ce - ent)
 
-    uniform_kl = float(np.log(n_l)) - float(-(va["target"] * torch.log(va["target"] + 1e-8)).sum(-1).mean())
+    uniform_kl = float(np.log(n_l)) - float(
+        -(va["target"] * torch.log(va["target"] + 1e-8)).sum(-1).mean()
+    )
 
     torch.manual_seed(seed)
     ranker = Ranker(sig_dim=tr_ds.sig.shape[1], n_probes=n_l)
@@ -238,7 +262,11 @@ def train_stage2(
 
 
 def _big_pairs(processed: Path) -> list[Pair]:
-    return [p for p in load_pairs(build_manifest(processed), processed, T=128) if p.benchmark]
+    return [
+        p
+        for p in load_pairs(build_manifest(processed), processed, T=128)
+        if p.benchmark
+    ]
 
 
 def _predict(model, batch: dict[str, torch.Tensor], weights, use_probes: bool):
@@ -301,7 +329,9 @@ def train_stage3(
         for batch in tr_loader:
             pw = weights(batch)
             pr, pd = _forward(model, batch, pw, use_probes)
-            loss, _, _ = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"])
+            loss, _, _ = demo_loss(
+                pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"]
+            )
             if use_ranker and entropy_coef:
                 ent = -(pw * torch.log(pw + 1e-8)).sum(-1).mean()
                 loss = loss + entropy_coef * ent
@@ -337,7 +367,9 @@ def train_stage3(
     pw_all = weights(te)
     for i, p in enumerate(test):
         batch = _slice(te, i)
-        pr, pd = _predict(model, batch, pw_all[i : i + 1] if pw_all is not None else None, use_probes)
+        pr, pd = _predict(
+            model, batch, pw_all[i : i + 1] if pw_all is not None else None, use_probes
+        )
         pred = type("P", (), {"rates": pr, "durations": pd})()
         gt = _pred_from_series(p.dst)
         acc.append(metrics(pred, gt, pair_mask(p.dst)))
@@ -351,12 +383,18 @@ def train_stage3(
 
 def _slice(batch: dict[str, torch.Tensor], i: int) -> dict[str, torch.Tensor]:
     """One sample of a full batch; the probe bank stays whole."""
-    out = {k: v[i : i + 1] for k, v in batch.items() if k in ("x", "cond", "gr", "gd", "mask")}
+    out = {
+        k: v[i : i + 1]
+        for k, v in batch.items()
+        if k in ("x", "cond", "gr", "gd", "mask")
+    }
     out["probes"] = batch["probes"]
     return out
 
 
-def _drop_test(model, ranker, te: dict[str, torch.Tensor], test: list[Pair], n_probes: int) -> dict:
+def _drop_test(
+    model, ranker, te: dict[str, torch.Tensor], test: list[Pair], n_probes: int
+) -> dict:
     full, top, bottom = [], [], []
     with torch.no_grad():
         w_all = ranker(te["sig"])
@@ -365,7 +403,10 @@ def _drop_test(model, ranker, te: dict[str, torch.Tensor], test: list[Pair], n_p
         mask = pair_mask(p.dst)
         w = w_all[i].clone()
         variants = {"full": w}
-        for name, pick in (("drop_top", int(torch.argmax(w))), ("drop_bottom", int(torch.argmin(w)))):
+        for name, pick in (
+            ("drop_top", int(torch.argmax(w))),
+            ("drop_bottom", int(torch.argmin(w))),
+        ):
             wd = w.clone()
             wd[pick] = 0.0
             if wd.sum() > 0:
@@ -423,11 +464,17 @@ def run(cfg: Plan6Cfg) -> dict:
     run_meta = write_run_meta(run_dir, cfg, cfg.config_file)
     writer = SummaryWriter(log_dir=str(run_dir / "tb"))
 
-    library = load_library(cfg.library) if cfg.library.exists() else build_library(cfg.library)
+    library = (
+        load_library(cfg.library)
+        if cfg.library.exists()
+        else build_library(cfg.library)
+    )
     probes, missing = load_probe_bank(cfg.npz, library, DST_MACHINE)
     hybrid = load_pairs_corpus(cfg.npz, hybrid=True)
     if not hybrid:
-        raise SystemExit("no hybrid pairs; run the hybrid adapter for both machines first")
+        raise SystemExit(
+            "no hybrid pairs; run the hybrid adapter for both machines first"
+        )
     _check_plans(hybrid)
     pure = load_pairs_corpus(cfg.npz, hybrid=False)
     big = _big_pairs(cfg.processed)
@@ -445,22 +492,46 @@ def run(cfg: Plan6Cfg) -> dict:
         model.load_state_dict(state)
         s1 = Stage1Result(model=model, best_val=float("nan"))
     else:
-        s1 = train_stage1(h_train, h_val, probes, writer, "stage1", library, epochs=cfg.epochs1, seed=cfg.seed)
+        s1 = train_stage1(
+            h_train,
+            h_val,
+            probes,
+            writer,
+            "stage1",
+            library,
+            epochs=cfg.epochs1,
+            seed=cfg.seed,
+        )
         torch.save(s1.model.state_dict(), run_dir / "checkpoints" / "stage1.pt")
-    h_te = full_batch(PairDataset(h_test, condition_vector(), probes=probes, library=library))
+    h_te = full_batch(
+        PairDataset(h_test, condition_vector(), probes=probes, library=library)
+    )
     with torch.no_grad():
-        h_test_w = torch.tensor(probe_weights(h_test, library, probes.shape[0]), dtype=torch.float32)
+        h_test_w = torch.tensor(
+            probe_weights(h_test, library, probes.shape[0]), dtype=torch.float32
+        )
         pr, _pd = _forward(s1.model, h_te, h_test_w, True)
     s1_metrics = {
         "hybrid_test_log1p_rmse": float(
-            torch.sqrt((((pr - torch.log1p(h_te["gr"])) ** 2) * h_te["mask"]).sum() / h_te["mask"].sum())
+            torch.sqrt(
+                (((pr - torch.log1p(h_te["gr"])) ** 2) * h_te["mask"]).sum()
+                / h_te["mask"].sum()
+            )
         )
     }
 
     # pure-only ablation
     pure_model = None
     if cfg.pure_ablation:
-        ps1 = train_stage1(p_train, p_val, probes, writer, "stage1-pure", epochs=cfg.epochs1, seed=cfg.seed)
+        ps1 = train_stage1(
+            p_train,
+            p_val,
+            probes,
+            writer,
+            "stage1-pure",
+            epochs=cfg.epochs1,
+            seed=cfg.seed,
+        )
         torch.save(ps1.model.state_dict(), run_dir / "checkpoints" / "stage1_pure.pt")
         pure_model = ps1.model
 
@@ -470,7 +541,15 @@ def run(cfg: Plan6Cfg) -> dict:
         ranker.load_state_dict(torch.load(cfg.ranker_checkpoint, map_location="cpu"))
         s2 = {"val_kl": float("nan"), "uniform_kl": float("nan")}
     else:
-        ranker, s2 = train_stage2(h_train, h_val, library, hybrid_sig_stats, writer, cfg.epochs2, seed=cfg.seed)
+        ranker, s2 = train_stage2(
+            h_train,
+            h_val,
+            library,
+            hybrid_sig_stats,
+            writer,
+            cfg.epochs2,
+            seed=cfg.seed,
+        )
         torch.save(ranker.state_dict(), run_dir / "checkpoints" / "ranker.pt")
 
     # ---- baselines on big test
@@ -480,8 +559,14 @@ def run(cfg: Plan6Cfg) -> dict:
         acc = []
         for p in big_test:
             gt = _pred_from_series(p.dst)
-            pair = Pair(src=p.src, dst=p.dst, cond=cond, benchmark=p.benchmark, size=p.size)
-            pred = identity(pair) if name == "identity" else fit_affine(big_train).predict(pair)
+            pair = Pair(
+                src=p.src, dst=p.dst, cond=cond, benchmark=p.benchmark, size=p.size
+            )
+            pred = (
+                identity(pair)
+                if name == "identity"
+                else fit_affine(big_train).predict(pair)
+            )
             acc.append(metrics(pred, gt, pair_mask(p.dst)))
         base_rows[name] = {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
 
@@ -491,7 +576,9 @@ def run(cfg: Plan6Cfg) -> dict:
     runs = []
     for name in cfg.modes:
         if name not in VARIANTS:
-            raise ValueError(f"unknown variant {name!r}; choose from {sorted(VARIANTS)}")
+            raise ValueError(
+                f"unknown variant {name!r}; choose from {sorted(VARIANTS)}"
+            )
         variant = VARIANTS[name]
         if not variant.trainable:
             continue  # identity/affine are computed above
@@ -503,16 +590,26 @@ def run(cfg: Plan6Cfg) -> dict:
             init = s1.model.state_dict()
         use_ranker = variant.probes == "ranker"
         r = train_stage3(
-            big_train, big_val, big_test, probes, writer, variant,
-            init_model=init, ranker=ranker if use_ranker else None,
-            sig_stats=big_sig_stats, epochs=cfg.epochs3, seed=cfg.seed,
+            big_train,
+            big_val,
+            big_test,
+            probes,
+            writer,
+            variant,
+            init_model=init,
+            ranker=ranker if use_ranker else None,
+            sig_stats=big_sig_stats,
+            epochs=cfg.epochs3,
+            seed=cfg.seed,
         )
         agg, model, drop = r
         rows[variant.name] = agg
         runs.append(model)
         if drop is not None:
             drops[variant.name] = drop
-        torch.save(model.state_dict(), run_dir / "checkpoints" / f"stage3_{variant.name}.pt")
+        torch.save(
+            model.state_dict(), run_dir / "checkpoints" / f"stage3_{variant.name}.pt"
+        )
 
     audit = None
     audit_path = Path("data/demo/probe_audit.json")
@@ -548,13 +645,23 @@ def run(cfg: Plan6Cfg) -> dict:
 
 
 def _markdown(r: dict) -> str:
-    cols = ["log1p_rmse", "total_count_logratio", "duration_log_rmse", "runtime_logratio", "shape_kl"]
+    cols = [
+        "log1p_rmse",
+        "total_count_logratio",
+        "duration_log_rmse",
+        "runtime_logratio",
+        "shape_kl",
+    ]
     lines = [
         "# Plan 6 report: hybrid pretrain + ranker + big finetune",
         "",
         f"run_id: {r['run_id']}",
         f"model: {r.get('model')}/{r.get('slug')}"
-        + (f" (code {r['git']['short']}{' dirty' if r['git']['dirty'] else ''})" if r.get("git") else ""),
+        + (
+            f" (code {r['git']['short']}{' dirty' if r['git']['dirty'] else ''})"
+            if r.get("git")
+            else ""
+        ),
         f"direction: {r['direction']}",
         f"hybrid pairs {r['counts']['hybrid_pairs']} "
         f"(train/val/test {r['counts']['hybrid_train_val_test']}); "
@@ -576,7 +683,12 @@ def _markdown(r: dict) -> str:
     for name, m in r["stage3"].items():
         lines.append(f"| {name} | " + " | ".join(f"{m[c]:.4f}" for c in cols) + " |")
     if r["drop"]:
-        lines += ["", "## Counterfactual probe drop", "| mode | full rmse | drop top-1 | drop bottom-1 | top worse frac |", "|---|---|---|---|---|"]
+        lines += [
+            "",
+            "## Counterfactual probe drop",
+            "| mode | full rmse | drop top-1 | drop bottom-1 | top worse frac |",
+            "|---|---|---|---|---|",
+        ]
         for mode, d in r["drop"].items():
             lines.append(
                 f"| {mode} | {d['full_rmse']:.4f} | {d['drop_top_delta']:+.4f} | "
@@ -585,7 +697,8 @@ def _markdown(r: dict) -> str:
     if r.get("audit"):
         a = r["audit"]
         lines += [
-            "", "## Probe audit",
+            "",
+            "## Probe audit",
             f"available {a['available']}/{a['probes']}; missing {a['missing']}",
             f"redundant pairs: {a['redundant_pairs']}",
             f"coverage ratio mean/p90: {a['coverage_ratio_mean']:.3f}/{a['coverage_ratio_p90']:.3f}",
@@ -603,10 +716,19 @@ def _markdown(r: dict) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", type=Path, default=None, help="TOML run config, e.g. configs/cnn-film/plan6d.toml")
-    ap.add_argument("--model", type=str, default=None, help="override the model directory name")
+    ap.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="TOML run config, e.g. configs/cnn-film/plan6d.toml",
+    )
+    ap.add_argument(
+        "--model", type=str, default=None, help="override the model directory name"
+    )
     ap.add_argument("--slug", type=str, default=None, help="override the run slug")
-    ap.add_argument("--stamp", type=str, default=None, help="UTC run stamp; defaults to now")
+    ap.add_argument(
+        "--stamp", type=str, default=None, help="UTC run stamp; defaults to now"
+    )
     ap.add_argument("--run-root", type=Path, default=None)
     ap.add_argument("--epochs1", type=int, default=None)
     ap.add_argument("--epochs2", type=int, default=None)
@@ -628,7 +750,19 @@ def main() -> None:
         cfg.config_file = args.config
     else:
         cfg = Plan6Cfg()
-    for name in ("model", "slug", "stamp", "run_root", "epochs1", "epochs2", "epochs3", "seed", "npz", "processed", "library"):
+    for name in (
+        "model",
+        "slug",
+        "stamp",
+        "run_root",
+        "epochs1",
+        "epochs2",
+        "epochs3",
+        "seed",
+        "npz",
+        "processed",
+        "library",
+    ):
         value = getattr(args, name)
         if value is not None:
             setattr(cfg, name, value)
@@ -642,7 +776,15 @@ def main() -> None:
         cfg.modes = tuple(args.modes.split(","))
 
     report = run(cfg)
-    print(json.dumps({k: report[k] for k in ("run_id", "model", "stage1", "stage2", "stage3", "drop")}, indent=2))
+    print(
+        json.dumps(
+            {
+                k: report[k]
+                for k in ("run_id", "model", "stage1", "stage2", "stage3", "drop")
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ that needs no external state; every cross-schema conversion lives in the stage
 module that performs it (for example ``progress.progress_from_parquet`` and
 ``dataset.pairs_from_manifest``).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -78,7 +79,11 @@ class ProgressSeries:
         """16-d descriptor: log1p-rate mean/std (7+7) plus log-duration stats."""
         x = np.log1p(self.rates)
         return np.concatenate(
-            [x.mean(axis=1), x.std(axis=1), [np.log(self.durations).mean(), np.log(self.durations).std()]]
+            [
+                x.mean(axis=1),
+                x.std(axis=1),
+                [np.log(self.durations).mean(), np.log(self.durations).std()],
+            ]
         ).astype(np.float64)
 
     def model_input(self) -> FloatArray:
@@ -107,7 +112,9 @@ class Pair:
     cond: FloatArray  # (40,) raw concat of source and destination static vectors
     benchmark: str
     size: str
-    micros: FloatArray = field(default_factory=lambda: np.zeros((0, 7, 32)))  # (M, 7, 32)
+    micros: FloatArray = field(
+        default_factory=lambda: np.zeros((0, 7, 32))
+    )  # (M, 7, 32)
 
 
 @dataclass(eq=False)

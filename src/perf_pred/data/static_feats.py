@@ -3,6 +3,7 @@
 New code should import ``vector`` and ``FEATURE_ORDER`` from
 ``perf_pred.data.features``.
 """
+
 from __future__ import annotations
 
 from perf_pred.data.features import FEATURE_ORDER, cond_vector, vector

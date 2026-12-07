@@ -1,4 +1,5 @@
 """Torch dataset adapters: sample schema, collate, shuffle, legacy path."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -65,9 +66,19 @@ def test_pair_dataset_sample_keys_and_shapes():
 
 
 def test_pair_dataset_attaches_composition_weights():
-    lib = {"n": 3, "probes": [{"function": "chase"}, {"function": "fma"}, {"function": "tt_chained"}]}
+    lib = {
+        "n": 3,
+        "probes": [
+            {"function": "chase"},
+            {"function": "fma"},
+            {"function": "tt_chained"},
+        ],
+    }
     ds = PairDataset(
-        [_series_pair(0, {"chase": 1.0})], condition_vector(), probes=_probes(), library=lib
+        [_series_pair(0, {"chase": 1.0})],
+        condition_vector(),
+        probes=_probes(),
+        library=lib,
     )
     w = ds[0]["weights"]
     assert w.sum().item() == 1.0
@@ -90,8 +101,19 @@ def test_loader_shuffle_is_seeded_and_complete():
 
 
 def test_probe_weights_follow_composition():
-    lib = {"n": 3, "probes": [{"function": "chase"}, {"function": "fma"}, {"function": "tt_chained"}]}
-    pairs = [_series_pair(0, {"chase": 1.0}), _series_pair(1, {"fma": 1.0}), _series_pair(2)]
+    lib = {
+        "n": 3,
+        "probes": [
+            {"function": "chase"},
+            {"function": "fma"},
+            {"function": "tt_chained"},
+        ],
+    }
+    pairs = [
+        _series_pair(0, {"chase": 1.0}),
+        _series_pair(1, {"fma": 1.0}),
+        _series_pair(2),
+    ]
     w = probe_weights(pairs, lib, lib["n"])
     assert np.allclose(w[0], [1.0, 0.0, 0.0])
     assert np.allclose(w[1], [0.0, 1.0, 0.0])
@@ -99,7 +121,14 @@ def test_probe_weights_follow_composition():
 
 
 def test_ranker_dataset_targets_are_distributions():
-    lib = {"n": 3, "probes": [{"function": "chase"}, {"function": "fma"}, {"function": "tt_chained"}]}
+    lib = {
+        "n": 3,
+        "probes": [
+            {"function": "chase"},
+            {"function": "fma"},
+            {"function": "tt_chained"},
+        ],
+    }
     pairs = [_series_pair(i, {"chase": 1.0}) for i in range(4)]
     sig = [p.src.signature() for p in pairs]
     mean, std = np.mean(sig, axis=0), np.std(sig, axis=0) + 1e-8
@@ -115,8 +144,15 @@ def test_legacy_reverse_swaps_cond_and_drops_micros():
     fwd = LegacyPairDataset([p], reverse=False)
     rev = LegacyPairDataset([p], reverse=True)
     f, r = fwd[0], rev[0]
-    assert torch.allclose(r["x"], torch.as_tensor(p.dst.model_input(), dtype=torch.float32))
-    assert torch.allclose(r["cond"], torch.as_tensor(np.concatenate([p.cond[20:], p.cond[:20]]), dtype=torch.float32))
+    assert torch.allclose(
+        r["x"], torch.as_tensor(p.dst.model_input(), dtype=torch.float32)
+    )
+    assert torch.allclose(
+        r["cond"],
+        torch.as_tensor(
+            np.concatenate([p.cond[20:], p.cond[:20]]), dtype=torch.float32
+        ),
+    )
     assert tuple(r["micros"].shape) == (0, 7, 32)
     assert tuple(f["micros"].shape) == (2, 7, 32)
 

@@ -7,6 +7,7 @@ Stage::
 See plans/2.minmal_demo.md Task 1. Null counts mean "not counted", never zero;
 runs failing the quality gate are dropped whole, never imputed.
 """
+
 from __future__ import annotations
 
 import re
@@ -30,6 +31,7 @@ _CLASS_RE = re.compile(r"_(rate_single|rate_multi|speed_single|speed_multi)_")
 
 def select_run(run_ids: list[str]) -> str:
     """One run per group: prefer r01, else the lowest repeat index present."""
+
     def idx(r: str) -> int:
         m = _REPEAT_RE.search(r)
         return int(m.group(1)) if m else 0
@@ -69,9 +71,8 @@ def quality_gate(df: pl.DataFrame, channels: list[str]) -> bool:
 def bridge_nulls(df: pl.DataFrame, channels: list[str]) -> pl.DataFrame:
     """Drop enabled-zero rows and sort; null counts stay null so that the
     reparameterization (Task 2) bridges them on the cumulative curve."""
-    return (
-        df.filter(pl.col("enabled_ns") > 0)
-        .sort(["run_id", "event", "timestamp_mono_ns"])
+    return df.filter(pl.col("enabled_ns") > 0).sort(
+        ["run_id", "event", "timestamp_mono_ns"]
     )
 
 
@@ -87,10 +88,15 @@ def _select_good_runs(df: pl.DataFrame) -> tuple[dict[str, str], list[str]]:
     groups = df["event_group"].unique().to_list()
     for g in sorted(groups):
         gd = df.filter(pl.col("event_group") == g)
-        carried = set(gd.with_columns(_norm_expr().alias("ev"))["ev"].unique()) & set(CHANNELS)
+        carried = set(gd.with_columns(_norm_expr().alias("ev"))["ev"].unique()) & set(
+            CHANNELS
+        )
         if not carried:
             continue  # group carries none of our channels: irrelevant, not a failure
-        ids = sorted(gd["run_id"].unique().to_list(), key=lambda r: int(_REPEAT_RE.search(r).group(1)))
+        ids = sorted(
+            gd["run_id"].unique().to_list(),
+            key=lambda r: int(_REPEAT_RE.search(r).group(1)),
+        )
         pick = None
         for rid in ids:
             if quality_gate(gd.filter(pl.col("run_id") == rid), CHANNELS):

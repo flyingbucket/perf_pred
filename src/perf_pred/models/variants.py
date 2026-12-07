@@ -9,6 +9,7 @@ conditions the CNN translator. The other names are baselines or ablations:
 - ``uniform``   CNN pretrained on hybrids, uniform probe mixture
 - ``pure-uniform``  same, pretrained on pure micro runs (optional ablation)
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass

@@ -1,4 +1,5 @@
 """Task 1 tests: repeat collapse, quality gate, manifest drops."""
+
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +15,9 @@ from perf_pred.data.prep import (
 PROCESSED = Path("data/processed")
 
 
-def make_df(null_frac: float = 0.0, enabled_zero: bool = False, n: int = 100) -> pl.DataFrame:
+def make_df(
+    null_frac: float = 0.0, enabled_zero: bool = False, n: int = 100
+) -> pl.DataFrame:
     rows = []
     t0 = 1_000_000_000
     for ei, ev in enumerate(CHANNELS):

@@ -4,6 +4,7 @@ The probe library is a *machine-level* set of named single-axis working points.
 ``PROBE_SPECS`` is the current hard-coded choice; building or loading a library
 never selects automatically.  Selection auditing lives in ``audit``.
 """
+
 from __future__ import annotations
 
 import json
@@ -17,42 +18,108 @@ from perf_pred.data.schemas import ProbeLibraryDoc, ProbeSpec
 # stress function has at least one probe so composition shares can be mapped
 # onto library weights during ranker pretraining.
 PROBE_SPECS: list[ProbeSpec] = [
-    {"name": "chase_dram", "bench": "chase_cfg021_r", "function": "chase",
-     "note": "pointer chase, 256 MB working set"},
-    {"name": "chase_llc", "bench": "chase_cfg015_r", "function": "chase",
-     "note": "pointer chase, 16 MB working set"},
-    {"name": "indirect_random", "bench": "indirect_rmw_cfg024_r", "function": "indirect",
-     "note": "independent random loads"},
-    {"name": "triad_dram", "bench": "stream_triad_cfg093_r", "function": "triad",
-     "note": "stream triad, 256 MB working set"},
-    {"name": "stencil_7pt", "bench": "stencil_3d_cfg096_r", "function": "stencil",
-     "note": "3D 7-point stencil, D=64"},
-    {"name": "chase_l2", "bench": "chase_cfg006_r", "function": "chase",
-     "note": "pointer chase, 256 KB working set"},
-    {"name": "store_sfence", "bench": "store_buffer_cfg105_r", "function": "store",
-     "note": "store stream with sfence per store"},
-    {"name": "tlb_4k", "bench": "tlb_walk_cfg112_r", "function": "tlb",
-     "note": "page-stride chase, 4 KB stride"},
-    {"name": "tlb_huge_stride", "bench": "tlb_walk_cfg118_r", "function": "tlb",
-     "note": "page-stride chase, 16 MB stride"},
-    {"name": "heap_random", "bench": "heap_sift_cfg124_r", "function": "heap",
-     "note": "binary heap, random keys"},
-    {"name": "branch_predictable", "bench": "branchy_search_cfg155_r", "function": "search",
-     "note": "search tree, narrow alpha-beta window"},
-    {"name": "branch_unpredictable", "bench": "branchy_search_cfg165_r", "function": "search",
-     "note": "search tree, full window"},
-    {"name": "dispatch_entropy", "bench": "op_dispatch_cfg174_r", "function": "dispatch",
-     "note": "opcode dispatch, high entropy"},
-    {"name": "tt_chained", "bench": "tt_probe_cfg190_r", "function": "tt",
-     "note": "hash-table probes, chained latency"},
-    {"name": "fma_256", "bench": "fp_width_fma_cfg244_r", "function": "fma",
-     "note": "256-bit FMA chains"},
-    {"name": "energy_div", "bench": "energy_fp_cfg250_r", "function": "energy",
-     "note": "FP energy terms, divide-bound"},
+    {
+        "name": "chase_dram",
+        "bench": "chase_cfg021_r",
+        "function": "chase",
+        "note": "pointer chase, 256 MB working set",
+    },
+    {
+        "name": "chase_llc",
+        "bench": "chase_cfg015_r",
+        "function": "chase",
+        "note": "pointer chase, 16 MB working set",
+    },
+    {
+        "name": "indirect_random",
+        "bench": "indirect_rmw_cfg024_r",
+        "function": "indirect",
+        "note": "independent random loads",
+    },
+    {
+        "name": "triad_dram",
+        "bench": "stream_triad_cfg093_r",
+        "function": "triad",
+        "note": "stream triad, 256 MB working set",
+    },
+    {
+        "name": "stencil_7pt",
+        "bench": "stencil_3d_cfg096_r",
+        "function": "stencil",
+        "note": "3D 7-point stencil, D=64",
+    },
+    {
+        "name": "chase_l2",
+        "bench": "chase_cfg006_r",
+        "function": "chase",
+        "note": "pointer chase, 256 KB working set",
+    },
+    {
+        "name": "store_sfence",
+        "bench": "store_buffer_cfg105_r",
+        "function": "store",
+        "note": "store stream with sfence per store",
+    },
+    {
+        "name": "tlb_4k",
+        "bench": "tlb_walk_cfg112_r",
+        "function": "tlb",
+        "note": "page-stride chase, 4 KB stride",
+    },
+    {
+        "name": "tlb_huge_stride",
+        "bench": "tlb_walk_cfg118_r",
+        "function": "tlb",
+        "note": "page-stride chase, 16 MB stride",
+    },
+    {
+        "name": "heap_random",
+        "bench": "heap_sift_cfg124_r",
+        "function": "heap",
+        "note": "binary heap, random keys",
+    },
+    {
+        "name": "branch_predictable",
+        "bench": "branchy_search_cfg155_r",
+        "function": "search",
+        "note": "search tree, narrow alpha-beta window",
+    },
+    {
+        "name": "branch_unpredictable",
+        "bench": "branchy_search_cfg165_r",
+        "function": "search",
+        "note": "search tree, full window",
+    },
+    {
+        "name": "dispatch_entropy",
+        "bench": "op_dispatch_cfg174_r",
+        "function": "dispatch",
+        "note": "opcode dispatch, high entropy",
+    },
+    {
+        "name": "tt_chained",
+        "bench": "tt_probe_cfg190_r",
+        "function": "tt",
+        "note": "hash-table probes, chained latency",
+    },
+    {
+        "name": "fma_256",
+        "bench": "fp_width_fma_cfg244_r",
+        "function": "fma",
+        "note": "256-bit FMA chains",
+    },
+    {
+        "name": "energy_div",
+        "bench": "energy_fp_cfg250_r",
+        "function": "energy",
+        "note": "FP energy terms, divide-bound",
+    },
 ]
 
 
-def build_library(out_path: Path, probes: list[ProbeSpec] | None = None) -> ProbeLibraryDoc:
+def build_library(
+    out_path: Path, probes: list[ProbeSpec] | None = None
+) -> ProbeLibraryDoc:
     probes = probes or PROBE_SPECS
     doc: ProbeLibraryDoc = {
         "version": 1,
@@ -79,7 +146,9 @@ def function_probe_map(library: ProbeLibraryDoc) -> dict[str, list[int]]:
     return out
 
 
-def composition_target(shares: dict[str, float], library: ProbeLibraryDoc) -> np.ndarray:
+def composition_target(
+    shares: dict[str, float], library: ProbeLibraryDoc
+) -> np.ndarray:
     """Composition time shares -> distribution over probe indices.
 
     Segments whose stress function has no probe are dropped and the rest are

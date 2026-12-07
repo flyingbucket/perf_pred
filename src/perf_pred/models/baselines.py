@@ -3,6 +3,7 @@
 Affine fits live in log(rate + eps) space so a pure machine scaling is exactly
 representable; log1p would distort it.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
