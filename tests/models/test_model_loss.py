@@ -65,9 +65,11 @@ def test_micro_encoder_zero_input_zero_output():
     assert torch.allclose(out, torch.zeros_like(out))
 
 
-def test_forward_with_micros_shapes():
+def test_forward_with_probes_shapes():
     m = ProgressCNN()
-    r, d = m(torch.randn(2, 8, 128), torch.randn(2, 40), torch.randn(2, 3, 7, 32))
+    probes = torch.rand(2, 3, 7, 32)
+    w = torch.full((2, 3), 1 / 3)
+    r, d = m(torch.randn(2, 8, 128), torch.randn(2, 40), probes, w)
     assert r.shape == (2, 6, 128) and d.shape == (2, 128)
 
 

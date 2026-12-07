@@ -17,7 +17,7 @@ from perf_pred.config import (
     write_config_snapshot,
     write_run_meta,
 )
-from perf_pred.training.ranker_pipeline import Plan6Cfg
+from perf_pred.training.train import RunCfg
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -40,12 +40,12 @@ def test_config_splits_meta_and_params(tmp_path):
     path = tmp_path / "run.toml"
     path.write_text(
         'model = "cnn-film"\nslug = "x-1"\ndescription = "d"\n'
-        'epochs1 = 2\nmodes = ["scratch"]\nprocessed = "data/x"\n'
+        'epochs = 2\nmodes = ["scratch"]\nprocessed = "data/x"\n'
     )
     meta, params = load_run_config(path)
     assert meta == {"model": "cnn-film", "slug": "x-1", "description": "d"}
-    cfg = build_cfg(Plan6Cfg, params)
-    assert cfg.epochs1 == 2
+    cfg = build_cfg(RunCfg, params)
+    assert cfg.epochs == 2
     assert cfg.modes == ("scratch",)
     assert cfg.processed == Path("data/x")
 
@@ -59,7 +59,7 @@ def test_config_requires_model_and_slug(tmp_path):
 
 def test_unknown_key_is_rejected():
     with pytest.raises(ValueError, match="unknown config key"):
-        build_cfg(Plan6Cfg, {"epochz": 1})
+        build_cfg(RunCfg, {"epochz": 1})
 
 
 def test_run_dir_layout(tmp_path):
@@ -88,7 +88,7 @@ def test_git_state_detects_dirty_tree(tmp_path):
 
 
 def test_run_meta_records_git_and_config(tmp_path):
-    cfg = Plan6Cfg(model="cnn-film", slug="s", stamp="20260101T000000Z")
+    cfg = RunCfg(model="cnn-film", slug="s", stamp="20260101T000000Z")
     d = run_dir(tmp_path, cfg.model, cfg.slug, cfg.stamp)
     write_config_snapshot(d, cfg)
     meta = write_run_meta(d, cfg, None, command=["python", "-m", "x"])
@@ -106,7 +106,7 @@ def test_run_meta_records_git_and_config(tmp_path):
 def test_config_sha_tracks_the_toml(tmp_path):
     path = tmp_path / "run.toml"
     path.write_text('model = "cnn-film"\nslug = "s"\n')
-    cfg = Plan6Cfg(model="cnn-film", slug="s")
+    cfg = RunCfg(model="cnn-film", slug="s")
     d = tmp_path / "experiments" / "cnn-film" / "s"
     meta = write_run_meta(d, cfg, path)
     assert meta["config_sha256"] == file_sha256(path)

@@ -90,16 +90,13 @@ class ProgressCNN(nn.Module):
         self,
         x: torch.Tensor,
         cond: torch.Tensor,
-        micros: torch.Tensor | None = None,
         probe_series: torch.Tensor | None = None,
         probe_weights: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if probe_series is not None and probe_weights is not None:
             emb = self.embed_probes(probe_series, probe_weights)
         else:
-            if micros is None:
-                micros = torch.zeros(x.shape[0], 0, 7, 32, device=x.device)
-            emb = self.micro_enc(micros)
+            emb = torch.zeros(x.shape[0], 32, device=x.device)
         cond = torch.cat([cond, emb], dim=-1)
         h = self.trunk(cond)
         z = self.f1(self.c1(x), h)

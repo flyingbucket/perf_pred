@@ -15,7 +15,6 @@ def test_registry_covers_requested_variants():
         "scratch",
         "uniform",
         "ranker",
-        "pure-uniform",
     }
     assert MAIN_VARIANT == "ranker"
     assert set(BASELINES) == {"identity", "affine"}
