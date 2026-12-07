@@ -16,10 +16,9 @@ from perf_pred.data.signature import (
     signature,
     signature_stats,
 )
+from perf_pred.training.datasets import normalize_cond, probe_weights
 from perf_pred.training.ranker_pipeline import (
     _check_plans,
-    _probe_weights,
-    _normalize_cond,
     _split_big,
     train_stage1,
     train_stage2,
@@ -68,7 +67,7 @@ def test_stage1_probe_weights_follow_composition():
     a = _series_pair(0, {"chase": 1.0})
     b = _series_pair(1, {"fma": 1.0})
     c = _series_pair(2, None)  # pure corpus: no composition
-    w = _probe_weights([a, b, c], lib, lib["n"])
+    w = probe_weights([a, b, c], lib, lib["n"])
     assert w.shape == (3, lib["n"])
     # chase has three probes (dram/llc/l2), fma has one.
     assert abs(w[0].max() - 1.0 / 3.0) < 1e-9 and abs(w[0].sum() - 1.0) < 1e-9
@@ -114,8 +113,8 @@ def test_ranker_softmax_and_probe_conditioning():
 
 
 def test_normalize_cond_keeps_constant_pattern():
-    a = _normalize_cond(np.array([1.0, 2.0, 4.0, 8.0]))
-    b = _normalize_cond(np.array([1.0, 2.0, 4.0, 8.0]))
+    a = normalize_cond(np.array([1.0, 2.0, 4.0, 8.0]))
+    b = normalize_cond(np.array([1.0, 2.0, 4.0, 8.0]))
     assert np.allclose(a, b) and np.abs(a).sum() > 0 and abs(a.mean()) < 1e-9
 
 
@@ -131,7 +130,7 @@ def test_split_big_keeps_benchmarks_disjoint():
 
 
 def test_predict_uses_full_probe_bank_not_sample_index():
-    from perf_pred.training.ranker_pipeline import _predict
+    from perf_pred.training.ranker_pipeline import _predict, _slice
 
     torch.manual_seed(0)
     model = ProgressCNN(cond_dim=40, T=128)
@@ -146,7 +145,7 @@ def test_predict_uses_full_probe_bank_not_sample_index():
     }
     w = torch.full((1, L), 1.0 / L)
     for i in range(4):
-        pr, pd = _predict(model, t, w, True, i)
+        pr, pd = _predict(model, _slice(t, i), w, True)
         assert pr.shape == (6, 128) and pd.shape == (128,) and np.isfinite(pr).all()
 
 

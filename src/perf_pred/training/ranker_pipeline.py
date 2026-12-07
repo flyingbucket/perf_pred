@@ -21,16 +21,23 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 from perf_pred.models.baselines import fit_affine, identity
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
 from perf_pred.data.corpus import DST_MACHINE, SRC_MACHINE, load_pairs_corpus, load_probe_bank
-from perf_pred.data.dataset import load_pairs, model_input, pair_mask
+from perf_pred.data.dataset import load_pairs, pair_mask
+from perf_pred.training.datasets import (
+    PairDataset,
+    RankerDataset,
+    condition_vector,
+    full_batch,
+    loader,
+    probe_weights,
+)
 from perf_pred.training.losses import demo_loss
 from perf_pred.models.cnn import ProgressCNN, reconstruct
 from perf_pred.models.ranker import Ranker
 from perf_pred.models.variants import BASELINES, TRAINED_VARIANTS, VARIANTS, Variant
-from perf_pred.data.features import cond_vector, signature, signature_stats
+from perf_pred.data.features import signature, signature_stats
 from perf_pred.data.prep import build_manifest
-from perf_pred.data.probe_library import build_library, composition_target, load_library
+from perf_pred.data.probe_library import build_library, load_library
 from perf_pred.data.schemas import Pair, SeriesPair
 from perf_pred.config import (
     build_cfg,
@@ -42,55 +49,9 @@ from perf_pred.config import (
 )
 from perf_pred.training.train import metrics, _pred_from_series
 
-_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
-
 
 # --------------------------------------------------------------------------- #
 # tensor assembly
-
-
-def _normalize_cond(cond: np.ndarray) -> np.ndarray:
-    """Per-sample z-score of the 40 static features.
-
-    A machine pair contributes one constant vector, so cross-sample
-    standardization would collapse it to zero.  Per-sample z-scoring keeps the
-    relative pattern of the two machines and still removes raw unit scale.
-    """
-    m = cond.mean(axis=-1, keepdims=True)
-    s = cond.std(axis=-1, keepdims=True) + 1e-6
-    return (cond - m) / s
-
-
-def _cond_vector() -> np.ndarray:
-    return cond_vector()
-
-
-def _pair_arrays(pairs: list[SeriesPair], probes: np.ndarray) -> dict[str, np.ndarray]:
-    cond = _normalize_cond(_cond_vector())
-    return {
-        "x": np.stack([model_input(p.src) for p in pairs]),
-        "cond": np.stack([cond for _ in pairs]),
-        "gr": np.stack([p.dst.rates[_IDX] for p in pairs]),
-        "gd": np.stack([p.dst.durations for p in pairs]),
-        "mask": np.stack([pair_mask(p.dst) for p in pairs]),
-        "sig": np.stack([signature(p.src) for p in pairs]),
-        "probes": probes,
-    }
-
-
-def _tensors(arrays: dict[str, np.ndarray], idx: np.ndarray | None = None) -> dict[str, torch.Tensor]:
-    def take(a):
-        return a[idx] if idx is not None else a
-
-    return {
-        "x": torch.tensor(take(arrays["x"]), dtype=torch.float32),
-        "cond": torch.tensor(take(arrays["cond"]), dtype=torch.float32),
-        "gr": torch.tensor(take(arrays["gr"]), dtype=torch.float32),
-        "gd": torch.tensor(take(arrays["gd"]), dtype=torch.float32),
-        "mask": torch.tensor(take(arrays["mask"]), dtype=torch.float32),
-        "sig": torch.tensor(take(arrays["sig"]), dtype=torch.float32),
-        "probes": torch.tensor(arrays["probes"], dtype=torch.float32),
-    }
 
 
 def _expand_probes(probes: torch.Tensor, b: int) -> torch.Tensor:
@@ -158,23 +119,6 @@ class Stage1Result:
     history: list[dict] = field(default_factory=list)
 
 
-def _probe_weights(pairs: list[SeriesPair], library: dict | None, n_probes: int) -> np.ndarray:
-    """Per-program probe weights for stage 1.
-
-    Uniform weights give the encoder the same input for every program, so it
-    learns to suppress that input (the probe embedding collapsed in plan 6).
-    Hybrid pairs carry the segment composition, which maps to a sharp probe
-    mixture; use it to keep the probe pathway informative. Pairs without a
-    composition (pure corpora) fall back to uniform.
-    """
-    uniform = np.full(n_probes, 1.0 / n_probes)
-    out = []
-    for p in pairs:
-        w = composition_target(p.shares, library) if (library and p.shares) else uniform
-        out.append(w)
-    return np.stack(out)
-
-
 def train_stage1(
     train: list[SeriesPair],
     val: list[SeriesPair],
@@ -191,36 +135,30 @@ def train_stage1(
     seed: int = 42,
 ) -> Stage1Result:
     torch.manual_seed(seed)
-    arrays = _pair_arrays(train, probes)
-    va = _tensors(_pair_arrays(val, probes))
-    tr = _tensors(arrays)
-    n = len(train)
+    cond = condition_vector()
+    tr_ds = PairDataset(train, cond, probes=probes, library=library)
+    va = full_batch(PairDataset(val, cond, probes=probes, library=library))
+    n = len(tr_ds)
     model = ProgressCNN(cond_dim=40, T=128)
     if init_state is not None:
         model.load_state_dict(init_state)
     opt = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
-    pw_train = torch.tensor(_probe_weights(train, library, probes.shape[0]), dtype=torch.float32)
-    pw_val = torch.tensor(_probe_weights(val, library, probes.shape[0]), dtype=torch.float32)
-    rng = np.random.default_rng(seed)
+    tr_loader = loader(tr_ds, 8, shuffle=True, seed=seed)
     best, best_state, bad, history = float("inf"), None, 0, []
     for epoch in range(epochs):
         model.train()
-        order = rng.permutation(n)
         total = 0.0
-        for i in range(0, n, 8):
-            idx = order[i : i + 8]
-            batch = _tensors(arrays, idx)
-            pw = pw_train[idx]
-            pr, pd = _forward(model, batch, pw, use_probes)
+        for batch in tr_loader:
+            pr, pd = _forward(model, batch, batch.get("weights"), use_probes)
             loss, _, _ = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"])
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
-            total += float(loss.detach()) * len(idx)
+            total += float(loss.detach()) * batch["x"].shape[0]
         model.eval()
         with torch.no_grad():
-            pr, pd = _forward(model, va, pw_val, use_probes)
+            pr, pd = _forward(model, va, va.get("weights"), use_probes)
             vl, _, _ = demo_loss(pr, pd, va["gr"], va["gd"], lam=lam, weight=va["mask"])
         vl = float(vl)
         writer.add_scalar(f"{tag}/train_loss", total / n, epoch)
@@ -252,21 +190,10 @@ def train_stage2(
     lr: float = 1e-3,
     seed: int = 42,
 ) -> tuple[Ranker, dict]:
-    mean, std = sig_stats
     n_l = library["n"]
 
-    def targets(pairs):
-        out = []
-        for p in pairs:
-            t = composition_target(p.shares, library) if p.shares else np.full(n_l, 1.0 / n_l)
-            out.append(t)
-        return torch.tensor(np.stack(out), dtype=torch.float32)
-
-    def sigs(pairs):
-        return torch.tensor(np.stack([(signature(p.src) - mean) / std for p in pairs]), dtype=torch.float32)
-
-    tr_s, tr_t = sigs(train), targets(train)
-    va_s, va_t = sigs(val), targets(val)
+    tr_ds = RankerDataset(train, sig_stats, library)
+    va = full_batch(RankerDataset(val, sig_stats, library))
 
     def kl(t: torch.Tensor, w: torch.Tensor) -> float:
         """KL(t || w); t is a distribution, so H(t) is finite."""
@@ -274,27 +201,25 @@ def train_stage2(
         ent = -(t * torch.log(t + 1e-8)).sum(-1).mean()
         return float(ce - ent)
 
-    uniform_kl = float(np.log(n_l)) - float(-(va_t * torch.log(va_t + 1e-8)).sum(-1).mean())
+    uniform_kl = float(np.log(n_l)) - float(-(va["target"] * torch.log(va["target"] + 1e-8)).sum(-1).mean())
 
     torch.manual_seed(seed)
-    ranker = Ranker(sig_dim=tr_s.shape[1], n_probes=n_l)
+    ranker = Ranker(sig_dim=tr_ds.sig.shape[1], n_probes=n_l)
     opt = torch.optim.Adam(ranker.parameters(), lr=lr, weight_decay=1e-3)
-    rng = np.random.default_rng(seed)
+    tr_loader = loader(tr_ds, 16, shuffle=True, seed=seed)
     best, best_state, bad = float("inf"), None, 0
     for epoch in range(epochs):
         ranker.train()
-        order = rng.permutation(len(train))
-        for i in range(0, len(train), 16):
-            idx = order[i : i + 16]
-            w = ranker(tr_s[idx])
-            loss = -(tr_t[idx] * torch.log(w + 1e-8)).sum(-1).mean()
+        for batch in tr_loader:
+            w = ranker(batch["sig"])
+            loss = -(batch["target"] * torch.log(w + 1e-8)).sum(-1).mean()
             opt.zero_grad()
             loss.backward()
             opt.step()
         ranker.eval()
         with torch.no_grad():
-            w = ranker(va_s)
-            vl = kl(va_t, w)
+            w = ranker(va["sig"])
+            vl = kl(va["target"], w)
         writer.add_scalar("stage2/val_kl", vl, epoch)
         if vl < best - 1e-6:
             best, bad = vl, 0
@@ -316,25 +241,8 @@ def _big_pairs(processed: Path) -> list[Pair]:
     return [p for p in load_pairs(build_manifest(processed), processed, T=128) if p.benchmark]
 
 
-def _big_arrays(pairs: list[Pair], probes: np.ndarray, sig_stats) -> dict[str, np.ndarray]:
-    cond = _normalize_cond(_cond_vector())
-    mean, std = sig_stats
-    return {
-        "x": np.stack([model_input(p.src) for p in pairs]),
-        "cond": np.stack([cond for _ in pairs]),
-        "gr": np.stack([p.dst.rates[_IDX] for p in pairs]),
-        "gd": np.stack([p.dst.durations for p in pairs]),
-        "mask": np.stack([pair_mask(p.dst) for p in pairs]),
-        "sig": np.stack([(signature(p.src) - mean) / std for p in pairs]),
-        "probes": probes,
-    }
-
-
-def _predict(model, t: dict[str, torch.Tensor], weights, use_probes: bool, i: int):
-    """One held-out sample. `weights` is already the (1, L) row for it; the
-    probe bank is shared by all samples and must never be sliced by i."""
-    batch = {k: v[i : i + 1] for k, v in t.items() if k in ("x", "cond", "gr", "gd", "mask")}
-    batch["probes"] = t["probes"]
+def _predict(model, batch: dict[str, torch.Tensor], weights, use_probes: bool):
+    """One held-out sample already collated into a batch of size 1."""
     with torch.no_grad():
         pr, pd = _forward(model, batch, weights, use_probes)
     return (
@@ -360,13 +268,13 @@ def train_stage3(
     seed: int = 42,
 ):
     torch.manual_seed(seed)
-    arrays = _big_arrays(train, probes, sig_stats)
-    va = _tensors(_big_arrays(val, probes, sig_stats))
-    te = _tensors(_big_arrays(test, probes, sig_stats))
-    tr = _tensors(arrays)
+    cond = condition_vector()
+    tr_ds = PairDataset(train, cond, probes=probes, sig_stats=sig_stats)
+    te_ds = PairDataset(test, cond, probes=probes, sig_stats=sig_stats)
+    va = full_batch(PairDataset(val, cond, probes=probes, sig_stats=sig_stats))
+    te = full_batch(te_ds)
     use_probes = variant.probes != "off"
     use_ranker = variant.probes == "ranker"
-    n = len(train)
     model = ProgressCNN(cond_dim=40, T=128)
     if init_model is not None:
         model.load_state_dict(init_model)
@@ -375,30 +283,23 @@ def train_stage3(
         assert ranker is not None
         params += list(ranker.parameters())
     opt = torch.optim.Adam(params, lr=lr, weight_decay=1e-2)
-    uniform = torch.full((n, probes.shape[0]), 1.0 / probes.shape[0])
-    rng = np.random.default_rng(seed)
+    tr_loader = loader(tr_ds, 8, shuffle=True, seed=seed)
     best, best_state, bad = float("inf"), None, 0
 
-    def weights(t, idx=None):
+    def weights(t: dict[str, torch.Tensor]) -> torch.Tensor | None:
         if not use_probes:
             return None
         if use_ranker:
-            s = t["sig"] if idx is None else t["sig"][idx]
-            return ranker(s)
-        if idx is None:
-            return torch.full((t["x"].shape[0], probes.shape[0]), 1.0 / probes.shape[0])
-        return uniform[idx]
+            return ranker(t["sig"])
+        return torch.full((t["x"].shape[0], probes.shape[0]), 1.0 / probes.shape[0])
 
     for epoch in range(epochs):
         model.train()
         if use_ranker:
             ranker.train()
-        order = rng.permutation(n)
         total = 0.0
-        for i in range(0, n, 8):
-            idx = order[i : i + 8]
-            batch = _tensors(arrays, idx)
-            pw = weights(batch, None) if use_ranker else uniform[idx]
+        for batch in tr_loader:
+            pw = weights(batch)
             pr, pd = _forward(model, batch, pw, use_probes)
             loss, _, _ = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"])
             if use_ranker and entropy_coef:
@@ -408,13 +309,12 @@ def train_stage3(
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step()
-            total += float(loss.detach()) * len(idx)
+            total += float(loss.detach()) * batch["x"].shape[0]
         model.eval()
         if use_ranker:
             ranker.eval()
         with torch.no_grad():
-            vw = weights(va)
-            pr, pd = _forward(model, va, vw, use_probes)
+            pr, pd = _forward(model, va, weights(va), use_probes)
             vl, _, _ = demo_loss(pr, pd, va["gr"], va["gd"], lam=lam, weight=va["mask"])
         vl = float(vl)
         writer.add_scalar(f"stage3-{variant.name}/val_loss", vl, epoch)
@@ -434,9 +334,10 @@ def train_stage3(
 
     # held-out metrics
     acc = []
-    pw_all = weights(te) if use_probes else None
+    pw_all = weights(te)
     for i, p in enumerate(test):
-        pr, pd = _predict(model, te, pw_all[i : i + 1] if pw_all is not None else None, use_probes, i)
+        batch = _slice(te, i)
+        pr, pd = _predict(model, batch, pw_all[i : i + 1] if pw_all is not None else None, use_probes)
         pred = type("P", (), {"rates": pr, "durations": pd})()
         gt = _pred_from_series(p.dst)
         acc.append(metrics(pred, gt, pair_mask(p.dst)))
@@ -448,7 +349,14 @@ def train_stage3(
     return agg, model, drops
 
 
-def _drop_test(model, ranker, te, test: list[Pair], n_probes: int) -> dict:
+def _slice(batch: dict[str, torch.Tensor], i: int) -> dict[str, torch.Tensor]:
+    """One sample of a full batch; the probe bank stays whole."""
+    out = {k: v[i : i + 1] for k, v in batch.items() if k in ("x", "cond", "gr", "gd", "mask")}
+    out["probes"] = batch["probes"]
+    return out
+
+
+def _drop_test(model, ranker, te: dict[str, torch.Tensor], test: list[Pair], n_probes: int) -> dict:
     full, top, bottom = [], [], []
     with torch.no_grad():
         w_all = ranker(te["sig"])
@@ -464,9 +372,10 @@ def _drop_test(model, ranker, te, test: list[Pair], n_probes: int) -> dict:
                 wd = wd / wd.sum()
             variants[name] = wd
         scores = {}
+        batch = _slice(te, i)
         for name, wd in variants.items():
             batch_w = wd.unsqueeze(0)
-            pr, pd = _predict(model, te, batch_w, True, i)
+            pr, pd = _predict(model, batch, batch_w, True)
             pred = type("P", (), {"rates": pr, "durations": pd})()
             scores[name] = metrics(pred, gt, mask)["log1p_rmse"]
         full.append(scores["full"])
@@ -538,10 +447,10 @@ def run(cfg: Plan6Cfg) -> dict:
     else:
         s1 = train_stage1(h_train, h_val, probes, writer, "stage1", library, epochs=cfg.epochs1, seed=cfg.seed)
         torch.save(s1.model.state_dict(), run_dir / "checkpoints" / "stage1.pt")
-    h_te = _tensors(_pair_arrays(h_test, probes))
+    h_te = full_batch(PairDataset(h_test, condition_vector(), probes=probes, library=library))
     with torch.no_grad():
-        h_test_w = torch.tensor(_probe_weights(h_test, library, probes.shape[0]), dtype=torch.float32)
-        pr, pd = _forward(s1.model, h_te, h_test_w, True)
+        h_test_w = torch.tensor(probe_weights(h_test, library, probes.shape[0]), dtype=torch.float32)
+        pr, _pd = _forward(s1.model, h_te, h_test_w, True)
     s1_metrics = {
         "hybrid_test_log1p_rmse": float(
             torch.sqrt((((pr - torch.log1p(h_te["gr"])) ** 2) * h_te["mask"]).sum() / h_te["mask"].sum())
@@ -565,7 +474,7 @@ def run(cfg: Plan6Cfg) -> dict:
         torch.save(ranker.state_dict(), run_dir / "checkpoints" / "ranker.pt")
 
     # ---- baselines on big test
-    cond = _normalize_cond(_cond_vector())
+    cond = condition_vector()
     base_rows = {}
     for name in BASELINES:
         acc = []

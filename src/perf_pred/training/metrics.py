@@ -16,7 +16,7 @@ def _pred_from_series(ps) -> Pred:
 
 
 def metrics(pred: Pred, gt: Pred, weight: np.ndarray) -> dict:
-    w = torch.tensor(weight)
+    w = torch.as_tensor(weight, dtype=torch.float32)
     r_hat = torch.tensor(pred.rates, dtype=torch.float32)
     r = torch.tensor(gt.rates, dtype=torch.float32)
     d_hat = torch.tensor(pred.durations, dtype=torch.float32)

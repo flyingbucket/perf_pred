@@ -15,18 +15,19 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import torch
+from torch.utils.data import ConcatDataset, Dataset
 from torch.utils.tensorboard import SummaryWriter
 
 from perf_pred.models.baselines import Pred, fit_affine, identity
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.channels import CHANNELS
 from perf_pred.data.dataset import (
     apply_cond_stats,
     cond_stats,
     load_pairs,
-    model_input,
     pair_mask,
     split_by_benchmark,
 )
+from perf_pred.training.datasets import LegacyPairDataset, full_batch, loader
 from perf_pred.training.losses import demo_loss
 from perf_pred.models.cnn import ProgressCNN, reconstruct
 from perf_pred.data.prep import build_manifest
@@ -41,7 +42,7 @@ from perf_pred.config import (
     write_run_meta,
 )
 
-from perf_pred.training.metrics import _IDX, _pred_from_series, metrics
+from perf_pred.training.metrics import _pred_from_series, metrics
 
 
 @dataclass
@@ -77,53 +78,29 @@ class Report:
     metrics: dict = field(default_factory=dict)
 
 
-def _samples(pairs: list[Pair], reverse: bool, use_micros: bool = True):
-    out = []
-    for p in pairs:
-        src, dst = (p.dst, p.src) if reverse else (p.src, p.dst)
-        cond = np.concatenate([p.cond[20:], p.cond[:20]]) if reverse else p.cond
-        micros = p.micros if (use_micros and not reverse) else np.zeros((0, 7, 32))
-        out.append(
-            {
-                "x": model_input(src),
-                "cond": cond,
-                "gt_r": dst.rates[_IDX],
-                "gt_d": dst.durations,
-                "w": pair_mask(dst),
-                "benchmark": p.benchmark,
-                "micros": micros,
-            }
-        )
-    return out
+def _bidirectional(pairs: list[Pair], enabled: bool) -> list[LegacyPairDataset]:
+    """Forward samples, plus reversed samples when bidirectional training is on."""
+    datasets = [LegacyPairDataset(pairs, reverse=False)]
+    if enabled:
+        datasets.append(LegacyPairDataset(pairs, reverse=True))
+    return datasets
 
 
-def _pad_micros(samples: list[dict]) -> np.ndarray:
-    m_max = max([s["micros"].shape[0] for s in samples] + [0])
-    out = np.zeros((len(samples), m_max, 7, 32))
-    for i, s in enumerate(samples):
-        out[i, : s["micros"].shape[0]] = s["micros"]
-    return out
+def _concat(datasets: list[LegacyPairDataset]) -> Dataset:
+    return datasets[0] if len(datasets) == 1 else ConcatDataset(datasets)
 
 
-def _tensorize(samples: list[dict]):
-    return (
-        torch.tensor(np.stack([s["x"] for s in samples]), dtype=torch.float32),
-        torch.tensor(np.stack([s["cond"] for s in samples]), dtype=torch.float32),
-        torch.tensor(np.stack([s["gt_r"] for s in samples]), dtype=torch.float32),
-        torch.tensor(np.stack([s["gt_d"] for s in samples]), dtype=torch.float32),
-        torch.tensor(np.stack([s["w"] for s in samples]), dtype=torch.float32),
-        torch.tensor(_pad_micros(samples), dtype=torch.float32),
-    )
+def _slice(batch: dict[str, torch.Tensor], i: int) -> dict[str, torch.Tensor]:
+    """One sample of a full batch, keeping the micro series axis."""
+    return {k: v[i : i + 1] for k, v in batch.items()}
 
 
-def _eval_model(model, tensors, lam: float, zero_micros: bool = False) -> float:
-    x, cond, gr, gd, w, mi = tensors
-    if zero_micros:
-        mi = torch.zeros_like(mi)
+def _eval_model(model, batch: dict[str, torch.Tensor], lam: float, zero_micros: bool = False) -> float:
+    micros = torch.zeros_like(batch["micros"]) if zero_micros else batch["micros"]
     with torch.no_grad():
-        dr, dd = model(x, cond, mi)
-        pr, pd = reconstruct(x, dr, dd)
-        total, _, _ = demo_loss(pr, pd, gr, gd, lam=lam, weight=w)
+        dr, dd = model(batch["x"], batch["cond"], micros)
+        pr, pd = reconstruct(batch["x"], dr, dd)
+        total, _, _ = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"])
     return float(total)
 
 
@@ -196,13 +173,14 @@ def run(cfg: RunCfg) -> Report:
     apply_cond_stats(fit, stats)
     apply_cond_stats(val, stats)
     apply_cond_stats(test, stats)
-    rev = cfg.bidirectional
-    tr_samples = _samples(fit, False) + (_samples(fit, True) if rev else [])
-    va_samples = _samples(val, False) + (_samples(val, True) if rev else [])
-    te_samples = _samples(test, False) + (_samples(test, True) if rev else [])
-    tr_t = _tensorize(tr_samples)
-    va_t = _tensorize(va_samples)
-    te_t = _tensorize(te_samples)
+    bidi = cfg.bidirectional
+    tr_ds = _concat(_bidirectional(fit, bidi))
+    va_ds = _concat(_bidirectional(val, bidi))
+    te_ds = _concat(_bidirectional(test, bidi))
+    va_t = full_batch(va_ds)
+    te_t = full_batch(te_ds)
+    cond_dim = va_t["cond"].shape[1]
+    n = len(tr_ds)
 
     rows = {}
     aff_fwd = fit_affine(fit)
@@ -219,29 +197,25 @@ def run(cfg: RunCfg) -> Report:
     for name, acc in base_acc.items():
         rows[name] = {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
 
-    x, cond, gr, gd, w, mi = tr_t
-    n = x.shape[0]
     jobs = (
         [("cnn-noaux lam=0.1", False, 0.1), ("cnn-aux lam=0.1", True, 0.1)]
         if cfg.pilot_benchmarks
         else [(f"cnn lam={lam}", True, lam) for lam in cfg.lams]
     )
     for label, use_micros, lam in jobs:
-        model = ProgressCNN(cond_dim=cond.shape[1], T=cfg.T)
-        mi_job = mi if use_micros else torch.zeros_like(mi)
+        model = ProgressCNN(cond_dim=cond_dim, T=cfg.T)
         opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
         best, best_epoch, bad = float("inf"), 0, 0
         best_state = None
-        rng = np.random.default_rng(cfg.seed)
+        tr_loader = loader(tr_ds, cfg.batch_size, shuffle=True, seed=cfg.seed)
         for epoch in range(cfg.epochs):
             model.train()
-            order = rng.permutation(n)
             tot = 0.0
-            for i in range(0, n, cfg.batch_size):
-                idx = order[i : i + cfg.batch_size]
-                dr, dd = model(x[idx], cond[idx], mi_job[idx])
-                pr, pd = reconstruct(x[idx], dr, dd)
-                loss, mag, shape = demo_loss(pr, pd, gr[idx], gd[idx], lam=lam, weight=w[idx])
+            for batch in tr_loader:
+                micros = batch["micros"] if use_micros else torch.zeros_like(batch["micros"])
+                dr, dd = model(batch["x"], batch["cond"], micros)
+                pr, pd = reconstruct(batch["x"], dr, dd)
+                loss, mag, shape = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=lam, weight=batch["mask"])
                 opt.zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -262,17 +236,16 @@ def run(cfg: RunCfg) -> Report:
         model.eval()
         acc = []
         with torch.no_grad():
-            for s in te_samples:
-                xt = torch.tensor(s["x"][None], dtype=torch.float32)
-                sm = s["micros"] if use_micros else np.zeros((0, 7, 32))
-                mt = torch.tensor(_pad_micros([{**s, "micros": sm}]), dtype=torch.float32)
-                dr, dd = model(xt, torch.tensor(s["cond"][None], dtype=torch.float32), mt)
-                pr, pd = reconstruct(xt, dr, dd)
+            for i in range(te_t["x"].shape[0]):
+                batch = _slice(te_t, i)
+                micros = batch["micros"] if use_micros else torch.zeros_like(batch["micros"])
+                dr, dd = model(batch["x"], batch["cond"], micros)
+                pr, pd = reconstruct(batch["x"], dr, dd)
                 pred = Pred(
                     rates=torch.expm1(pr[0]).clamp_min(0).numpy(),
                     durations=torch.exp(pd[0]).numpy(),
                 )
-                acc.append(metrics(pred, Pred(rates=s["gt_r"], durations=s["gt_d"]), s["w"]))
+                acc.append(metrics(pred, Pred(rates=batch["gr"][0].numpy(), durations=batch["gd"][0].numpy()), batch["mask"][0]))
         rows[label] = {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
         writer.add_scalars("final/log1p_rmse", {label: rows[label]["log1p_rmse"]}, 0)
 
