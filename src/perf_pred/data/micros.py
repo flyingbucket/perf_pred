@@ -14,8 +14,9 @@ from pathlib import Path
 
 import polars as pl
 
-from perf_pred.data.prep import CHANNELS
-from perf_pred.data.reparam import ProgressSeries, to_progress
+from perf_pred.data.channels import CHANNELS
+from perf_pred.data.progress import to_progress
+from perf_pred.data.schemas import ProgressSeries
 
 GROUPS = ["base", "cache", "tlb"]
 EVENT_DIR = Path("data/machines/magi_desktop/events")

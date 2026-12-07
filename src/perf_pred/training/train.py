@@ -18,8 +18,8 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 from perf_pred.models.baselines import Pred, fit_affine, identity
+from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
 from perf_pred.data.dataset import (
-    Pair,
     apply_cond_stats,
     cond_stats,
     load_pairs,
@@ -29,8 +29,9 @@ from perf_pred.data.dataset import (
 )
 from perf_pred.training.losses import demo_loss
 from perf_pred.models.cnn import ProgressCNN, reconstruct
-from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS, build_manifest
-from perf_pred.data.reparam import to_progress
+from perf_pred.data.prep import build_manifest
+from perf_pred.data.progress import to_progress
+from perf_pred.data.schemas import Pair
 
 from perf_pred.training.metrics import _IDX, _pred_from_series, metrics
 

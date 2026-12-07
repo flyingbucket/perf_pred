@@ -1,33 +1,22 @@
 """Data preparation: repeat collapse, quality gate, pair manifest.
 
+Stage::
+
+    processed/<machine>/*.parquet -> build_manifest -> Manifest
+
 See plans/2.minmal_demo.md Task 1. Null counts mean "not counted", never zero;
 runs failing the quality gate are dropped whole, never imputed.
 """
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import polars as pl
 
-CHANNELS = [
-    "cycles:u",
-    "instructions:u",
-    "branches:u",
-    "branch-misses:u",
-    "l1-dcache-loads:u",
-    "l1-dcache-load-misses:u",
-    "dtlb-load-misses:u",
-]
-TARGET_CHANNELS = [
-    "cycles:u",
-    "branches:u",
-    "branch-misses:u",
-    "l1-dcache-loads:u",
-    "l1-dcache-load-misses:u",
-    "dtlb-load-misses:u",
-]
+from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.events import norm_event, norm_expr as _norm_expr
+from perf_pred.data.schemas import Manifest, ManifestEntry
 
 MAX_NULL_FRAC = 0.05
 # A progress series needs wall time to bin. SPEC "test" workloads finish in
@@ -37,20 +26,6 @@ MIN_RUN_SPAN_S = 5.0
 MIN_RUN_ROWS = 200
 _REPEAT_RE = re.compile(r"_r(\d+)$")
 _CLASS_RE = re.compile(r"_(rate_single|rate_multi|speed_single|speed_multi)_")
-
-
-def norm_event(e: str) -> str:
-    """Normalize vendor PMU prefixes so both machines share event names."""
-    e = re.sub(r"^cpu_core/", "", e)
-    return re.sub(r"/u$", ":u", e)
-
-
-def _norm_expr() -> pl.Expr:
-    return (
-        pl.col("event")
-        .str.replace(r"^cpu_core/", "", literal=False)
-        .str.replace(r"/u$", ":u", literal=False)
-    )
 
 
 def select_run(run_ids: list[str]) -> str:
@@ -98,11 +73,6 @@ def bridge_nulls(df: pl.DataFrame, channels: list[str]) -> pl.DataFrame:
         df.filter(pl.col("enabled_ns") > 0)
         .sort(["run_id", "event", "timestamp_mono_ns"])
     )
-
-
-@dataclass
-class Manifest:
-    pairs: list[dict] = field(default_factory=list)
 
 
 def _workload_class(run_id: str) -> str:
@@ -165,7 +135,7 @@ def build_manifest(
             "failed_groups": failed,
             "workload_class": _workload_class(rid),
         }
-    pairs = []
+    pairs: list[ManifestEntry] = []
     keys = sorted({(b, s) for (_, b, s) in per_machine})
     for b, s in keys:
         src = per_machine.get(("magi_desktop", b, s))

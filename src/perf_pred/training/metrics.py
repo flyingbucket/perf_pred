@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
 from perf_pred.models.baselines import Pred
 from perf_pred.training.losses import demo_loss
 

@@ -1,5 +1,10 @@
 """Adapter: perf_data processed parquet -> perf_pred progress-series npz.
 
+Stage::
+
+    processed/<machine>/*_cfg*_r*_micro.parquet -> npz_io.write_progress
+    raw/<machine>/hybrid_microbench/**/composition.json -> hybrid JSON copy
+
 Two corpora share the same schema:
 
 * pure-axis micro grid  ``micro_o2_native``  -> ``<family>_cfgNNN_r_micro``
@@ -18,11 +23,12 @@ import re
 import shutil
 from pathlib import Path
 
-import numpy as np
 import polars as pl
 
-from perf_pred.data.prep import CHANNELS
-from perf_pred.data.reparam import to_progress
+from perf_pred.data.channels import CHANNELS
+from perf_pred.data.layout import DEFAULT_LAYOUT
+from perf_pred.data.npz_io import write_progress
+from perf_pred.data.progress import progress_from_parquet
 
 _CFG_RE = re.compile(r"^(?P<family>.+)_cfg(?P<idx>\d+)_r(?:_(?P<size>[a-z]+))?$")
 
@@ -57,16 +63,7 @@ def _knobs_from_raw(raw_dir: Path, machine: str, bench: str, config: str) -> dic
 def _write_npz(out_dir: Path, name: str, ps32, ps128, meta: dict) -> None:
     """Store the 32-bin series for the micro encoder and the 128-bin series for
     translation pairs (plan 2 keeps the progress axis at T=128)."""
-    np.savez(
-        out_dir / f"{name}.npz",
-        rates=ps32.rates,
-        durations=ps32.durations,
-        coverage=ps32.coverage,
-        rates128=ps128.rates,
-        durations128=ps128.durations,
-        coverage128=ps128.coverage,
-        meta=json.dumps(meta),
-    )
+    write_progress(out_dir / f"{name}.npz", ps32, ps128, meta)
 
 
 def build_micro_npz(
@@ -87,8 +84,8 @@ def build_micro_npz(
         m = _CFG_RE.match(bench)
         assert m is not None
         df = pl.read_parquet(f)
-        ps = to_progress(df, CHANNELS, T_m)
-        ps128 = to_progress(df, CHANNELS, 128)
+        ps = progress_from_parquet(df, CHANNELS, T_m)
+        ps128 = progress_from_parquet(df, CHANNELS, 128)
         rec = by_idx.get(idx, {})
         if raw_dir is not None and not rec.get("knobs"):
             rec = {**_knobs_from_raw(raw_dir, machine, bench, "micro_o2_native"), **rec}
@@ -135,8 +132,8 @@ def build_hybrid_npz(
     missing = []
     for bench, idx, f in _iter_cfg_files(processed_dir / machine, hybrid=True):
         df = pl.read_parquet(f)
-        ps = to_progress(df, CHANNELS, T_m)
-        ps128 = to_progress(df, CHANNELS, 128)
+        ps = progress_from_parquet(df, CHANNELS, T_m)
+        ps128 = progress_from_parquet(df, CHANNELS, 128)
         comp_path = composition_dir / machine / f"hybrid_cfg{idx:03d}_r.json"
         comp = json.loads(comp_path.read_text()) if comp_path.exists() else None
         if comp is None:
@@ -182,11 +179,11 @@ def extract_compositions(raw_root: Path, out_root: Path, machine: str) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("command", choices=("pure", "hybrid", "compositions"))
-    ap.add_argument("--processed", type=Path, default=Path("data/processed"))
-    ap.add_argument("--report", type=Path, default=Path("data/demo/micro_report_magi_desktop.json"))
-    ap.add_argument("--out", type=Path, default=Path("data/demo/micro_npz"))
-    ap.add_argument("--composition-dir", type=Path, default=Path("data/demo/hybrid_composition"))
-    ap.add_argument("--raw-root", type=Path, default=Path("/home/flyingbucket/CODE/perf_data/data/raw"))
+    ap.add_argument("--processed", type=Path, default=DEFAULT_LAYOUT.processed)
+    ap.add_argument("--report", type=Path, default=DEFAULT_LAYOUT.demo / "micro_report_magi_desktop.json")
+    ap.add_argument("--out", type=Path, default=DEFAULT_LAYOUT.npz)
+    ap.add_argument("--composition-dir", type=Path, default=DEFAULT_LAYOUT.hybrid_composition)
+    ap.add_argument("--raw-root", type=Path, default=DEFAULT_LAYOUT.raw)
     ap.add_argument("--machine", type=str, default="magi_desktop")
     ap.add_argument("--T", type=int, default=32)
     args = ap.parse_args()

@@ -22,27 +22,17 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 from perf_pred.models.baselines import fit_affine, identity
-from perf_pred.data.corpus import (
-    DST_MACHINE,
-    SRC_MACHINE,
-    SeriesPair,
-    load_pairs_corpus,
-    load_probe_bank,
-)
-from perf_pred.data.dataset import Pair, load_pairs, model_input, pair_mask
+from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.corpus import DST_MACHINE, SRC_MACHINE, load_pairs_corpus, load_probe_bank
+from perf_pred.data.dataset import load_pairs, model_input, pair_mask
 from perf_pred.training.losses import demo_loss
 from perf_pred.models.cnn import ProgressCNN, reconstruct
 from perf_pred.models.ranker import Ranker
 from perf_pred.models.variants import BASELINES, TRAINED_VARIANTS, VARIANTS, Variant
-from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS, build_manifest
-from perf_pred.data.signature import (
-    build_library,
-    composition_target,
-    load_library,
-    signature,
-    signature_stats,
-)
-from perf_pred.data.static_feats import vector
+from perf_pred.data.features import cond_vector, signature, signature_stats
+from perf_pred.data.prep import build_manifest
+from perf_pred.data.probe_library import build_library, composition_target, load_library
+from perf_pred.data.schemas import Pair, SeriesPair
 from perf_pred.training.train import metrics, _pred_from_series
 
 _IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
@@ -65,10 +55,7 @@ def _normalize_cond(cond: np.ndarray) -> np.ndarray:
 
 
 def _cond_vector() -> np.ndarray:
-    return np.concatenate(
-        [vector(Path(f"data/machines/{SRC_MACHINE}/static.toml")),
-         vector(Path(f"data/machines/{DST_MACHINE}/static.toml"))]
-    )
+    return cond_vector()
 
 
 def _pair_arrays(pairs: list[SeriesPair], probes: np.ndarray) -> dict[str, np.ndarray]:

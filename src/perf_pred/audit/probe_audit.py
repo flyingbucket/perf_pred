@@ -19,21 +19,11 @@ from pathlib import Path
 
 import numpy as np
 
-from perf_pred.data.corpus import (
-    DST_MACHINE,
-    SRC_MACHINE,
-    load_corpus,
-    load_pairs_corpus,
-)
+from perf_pred.data.corpus import DST_MACHINE, SRC_MACHINE, load_corpus, load_pairs_corpus
 from perf_pred.data.dataset import load_pairs
+from perf_pred.data.features import apply_signature_stats, signature, signature_stats
 from perf_pred.data.prep import build_manifest
-from perf_pred.data.signature import (
-    apply_signature_stats,
-    build_library,
-    load_library,
-    signature,
-    signature_stats,
-)
+from perf_pred.data.probe_library import build_library, load_library
 
 
 def _nearest(query: np.ndarray, cloud: np.ndarray) -> np.ndarray:

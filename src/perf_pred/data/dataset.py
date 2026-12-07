@@ -1,39 +1,40 @@
-"""Pair assembly, model input tensor, benchmark-level split (Task 4)."""
+"""Pair assembly, model input tensor, benchmark-level split.
+
+Input: ``Manifest`` plus processed parquet rows.
+Output: ``Pair`` objects, split lists, and model-ready arrays.
+
+This is the big-program branch of the data DAG::
+
+    processed/*.parquet -> prep.build_manifest -> Manifest
+    Manifest + parquet -> pairs_from_manifest -> Pair
+    Pair -> model_input / pair_mask / cond_stats -> numpy arrays
+"""
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import polars as pl
 
-from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS, Manifest
-from perf_pred.data.reparam import ProgressSeries, to_progress
-from perf_pred.data.static_feats import vector
+from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.features import cond_vector
+from perf_pred.data.layout import DEFAULT_LAYOUT, DataLayout
+from perf_pred.data.prep import Manifest
+from perf_pred.data.progress import progress_from_parquet
+from perf_pred.data.schemas import Pair, ProgressSeries
 
 MASK_COVERAGE = 0.8
 
 
-@dataclass
-class Pair:
-    src: ProgressSeries
-    dst: ProgressSeries
-    cond: np.ndarray  # (40,) raw concat of source and destination static vectors
-    benchmark: str
-    size: str
-    micros: np.ndarray = field(default_factory=lambda: np.zeros((0, 7, 32)))  # (M, 7, T_m)
-
-
 def model_input(ps: ProgressSeries) -> np.ndarray:
     """(8, T): seven log1p rate rows plus one log duration row."""
-    return np.vstack([np.log1p(ps.rates), np.log(ps.durations)[None, :]])
+    return ps.model_input()
 
 
 def pair_mask(ps: ProgressSeries) -> np.ndarray:
     """(6, T) 0/1 mask over TARGET_CHANNELS; bins with coverage < 0.8 are 0."""
-    idx = [CHANNELS.index(c) for c in TARGET_CHANNELS]
-    return (ps.coverage[idx] >= MASK_COVERAGE).astype(np.float64)
+    return ps.target_mask(MASK_COVERAGE)
 
 
 def _load_micros(micro_root: Path, benchmark: str, T_m: int = 32) -> np.ndarray:
@@ -55,38 +56,43 @@ def _load_micros(micro_root: Path, benchmark: str, T_m: int = 32) -> np.ndarray:
     return np.stack([s.rates for s in series])
 
 
-def load_pairs(
+def pairs_from_manifest(
     manifest: Manifest,
     processed_dir: Path,
     T: int,
-    micro_root: Path = Path("data/demo/micros"),
+    micro_root: Path = DEFAULT_LAYOUT.micros,
+    layout: DataLayout = DEFAULT_LAYOUT,
 ) -> list[Pair]:
+    """Build big-program ``Pair`` objects from a manifest and processed tree."""
     pairs = []
+    cond = cond_vector(layout)
     for p in manifest.pairs:
         if p["dropped_reason"]:
             continue
         # primary direction: magi_tp -> magi_desktop (plan 3)
         src_df = pl.read_parquet(processed_dir / "magi_tp" / f"{p['benchmark']}_{p['size']}.parquet")
         dst_df = pl.read_parquet(processed_dir / "magi_desktop" / f"{p['benchmark']}_{p['size']}.parquet")
-        src = to_progress(src_df.filter(pl.col("run_id").is_in(list(p["dst_run_ids"].values()))), CHANNELS, T)
-        dst = to_progress(dst_df.filter(pl.col("run_id").is_in(list(p["src_run_ids"].values()))), CHANNELS, T)
-        cond = np.concatenate(
-            [
-                vector(Path("data/machines/magi_tp/static.toml")),
-                vector(Path("data/machines/magi_desktop/static.toml")),
-            ]
+        src = progress_from_parquet(
+            src_df.filter(pl.col("run_id").is_in(list(p["dst_run_ids"].values()))), CHANNELS, T
+        )
+        dst = progress_from_parquet(
+            dst_df.filter(pl.col("run_id").is_in(list(p["src_run_ids"].values()))), CHANNELS, T
         )
         pairs.append(
             Pair(
                 src=src,
                 dst=dst,
-                cond=cond,
+                cond=cond.copy(),
                 benchmark=p["benchmark"],
                 size=p["size"],
                 micros=_load_micros(micro_root, p["benchmark"]),
             )
         )
     return pairs
+
+
+# Historical name kept for existing call sites and tests.
+load_pairs = pairs_from_manifest
 
 
 def split_by_benchmark(pairs: list[Pair], n_test: int, seed: int) -> tuple[list[Pair], list[Pair]]:

@@ -1,0 +1,109 @@
+digraph data_flow {
+  graph [
+    rankdir=TB,
+    bgcolor="white",
+    fontname="Helvetica",
+    fontsize=12,
+    pad=0.3,
+    nodesep=0.3,
+    ranksep=0.55,
+    newrank=true,
+    label="perf_pred data DAG\nsolid = data flow, dashed = control or side effect",
+    labelloc="t"
+  ];
+  node [
+    shape=box,
+    style="rounded,filled",
+    fontname="Helvetica",
+    fontsize=11,
+    margin="0.12,0.07"
+  ];
+  edge [
+    fontname="Helvetica",
+    fontsize=9,
+    color="#555555",
+    arrowsize=0.7
+  ];
+
+  // ---------- inputs ----------
+  big_pq   [label="processed big\n<bench>_<size>.parquet", fillcolor="#fff2cc"];
+  micro_pq [label="processed micro\n*_cfg*_r_micro.parquet", fillcolor="#fff2cc"];
+  raw      [label="raw hybrid\ncomposition + meta", fillcolor="#fff2cc"];
+  toml     [label="static.toml", fillcolor="#fff2cc"];
+
+  // ---------- parse stages ----------
+  prep          [label="prep\nbuild_manifest", fillcolor="#d9ead3"];
+  progress      [label="progress\nprogress_from_parquet", fillcolor="#d9ead3"];
+  micro_adapter [label="micro_adapter\npure / hybrid / compositions", fillcolor="#d9ead3"];
+  features      [label="features\nvector / cond_vector\nsignature / stats", fillcolor="#d9ead3"];
+  probe_lib     [label="probe_library\nbuild_library\ncomposition_target", fillcolor="#d9ead3"];
+
+  // ---------- schemas and artifacts ----------
+  Manifest       [label="Manifest\nlist[ManifestEntry]", fillcolor="#cfe2f3"];
+  ProgressSeries [label="ProgressSeries\nrates (C,T)\ndurations (T)\ncoverage (C,T)", fillcolor="#cfe2f3"];
+  ProbeLibrary   [label="ProbeLibrary\nlist[ProbeSpec]", fillcolor="#cfe2f3"];
+  npz_io         [label="npz_io\nwrite_progress / read_progress", fillcolor="#d9ead3"];
+  comp_json      [label="hybrid_composition/\n<machine>/*.json", fillcolor="#fce5cd"];
+  npz            [label="micro_npz/\n<machine>/*.npz", fillcolor="#fce5cd"];
+  lib_json       [label="probe_library.json", fillcolor="#fce5cd"];
+
+  // ---------- assembly ----------
+  dataset  [label="dataset\npairs_from_manifest\nmodel_input / pair_mask", fillcolor="#d9ead3"];
+  corpus   [label="corpus\nload_corpus / load_pairs_corpus\nload_probe_bank", fillcolor="#d9ead3"];
+  Pair     [label="Pair\nsrc/dst ProgressSeries\ncond (40,)", fillcolor="#cfe2f3"];
+  SeriesPair [label="SeriesPair\nsrc/dst ProgressSeries\nshares", fillcolor="#cfe2f3"];
+  ProbeBank  [label="ProbeBank\nvalues (L,7,32)", fillcolor="#cfe2f3"];
+
+  // ---------- consumers ----------
+  training [label="training/ranker_pipeline", fillcolor="#d9d2e9"];
+  audit    [label="audit/probe_audit", fillcolor="#d9d2e9"];
+  audit_json [label="probe_audit.json", fillcolor="#fce5cd"];
+
+  // ---------- big branch ----------
+  big_pq   -> prep     [label="build_manifest"];
+  prep     -> Manifest;
+  big_pq   -> progress [label="one run"];
+  progress -> ProgressSeries;
+  Manifest -> dataset  [label="pairs_from_manifest"];
+  ProgressSeries -> dataset;
+  toml     -> features [label="vector"];
+  features -> dataset  [label="cond (40,)"];
+  dataset  -> Pair;
+  ProgressSeries -> features [label="signature"];
+  Pair     -> training;
+  features -> training [label="signature + stats"];
+
+  // ---------- micro / hybrid branch ----------
+  micro_pq -> micro_adapter;
+  raw      -> micro_adapter [label="extract_compositions"];
+  micro_adapter -> comp_json [label="copy base JSON", style=dashed];
+  micro_adapter -> progress [label="calls x2 (T=32,128)", style=dashed];
+  progress -> npz_io   [label="write_progress"];
+  npz_io   -> npz [label="write", style=dashed];
+  npz      -> corpus   [label="read_progress"];
+  corpus   -> SeriesPair [label="load_pairs_corpus"];
+  corpus   -> ProbeBank  [label="load_probe_bank"];
+  SeriesPair -> training;
+  ProbeBank  -> training;
+
+  // ---------- library and audit ----------
+  probe_lib -> ProbeLibrary [label="build / load"];
+  probe_lib -> lib_json     [label="build_library if missing", style=dashed];
+  lib_json  -> ProbeLibrary [label="load_library", style=dashed];
+  ProbeLibrary -> corpus    [label="probe specs"];
+  ProbeLibrary -> training  [label="ranker classes"];
+  npz      -> audit;
+  Pair     -> audit;
+  ProbeLibrary -> audit;
+  audit    -> audit_json [label="write", style=dashed];
+
+  // ---------- ranks ----------
+  { rank=same; big_pq; micro_pq; raw; toml; }
+  { rank=same; prep; progress; micro_adapter; features; probe_lib; }
+  { rank=same; Manifest; ProgressSeries; npz_io; comp_json; ProbeLibrary; lib_json; }
+  { rank=same; npz; dataset; }
+  { rank=same; corpus; Pair; }
+  { rank=same; SeriesPair; ProbeBank; }
+  { rank=same; training; audit; }
+  { rank=same; audit_json; }
+}

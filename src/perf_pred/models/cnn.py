@@ -9,7 +9,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
 
 _TARGET_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
 _DUR_ROW = len(CHANNELS)
