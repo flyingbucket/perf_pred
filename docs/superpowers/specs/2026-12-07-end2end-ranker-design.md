@@ -121,7 +121,7 @@ ctx = a @ v                                # (B,L,32)
 `src_tokens` 和 `probe_tokens` 都在 `Ranker.forward` 内部计算，接口只暴露：
 
 ```python
-weights, attn = ranker(x, probes)   # (B,L), (B,L,128)
+weights, attn = ranker(x, probes)  # (B,L), (B,L,128)
 ```
 
 ### Score head
@@ -232,7 +232,9 @@ T: int = 128
 npz: Path = Path("data/demo/micro_npz")
 processed: Path = Path("data/processed")
 library: Path = Path("data/demo/probe_library.json")
-raw_desktop: Path = Path.home() / "CODE/perf_data/data/raw/magi_desktop/gcc16_native_base"
+raw_desktop: Path = (
+    Path.home() / "CODE/perf_data/data/raw/magi_desktop/gcc16_native_base"
+)
 noise_benchmarks: tuple[str, ...] = ("505.mcf_r",)
 modes: tuple[str, ...] = ("scratch", "uniform", "ranker")
 ```
