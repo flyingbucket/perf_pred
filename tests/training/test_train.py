@@ -6,10 +6,12 @@ from perf_pred.training.train import RunCfg, run
 
 def tiny_cfg(tmp_path: Path) -> RunCfg:
     return RunCfg(
+        model="cnn-film-demo",
+        slug="tiny",
+        stamp="20260101T000000Z",
         epochs=2,
         lams=(0.0, 0.1, 1.0),
         run_root=tmp_path / "experiments",
-        run_id="tiny",
         report_path=tmp_path / "report.md",
         batch_size=8,
         patience=2,
@@ -49,6 +51,7 @@ def test_pilot_rows_and_direction(tmp_path):
 
 def test_run_dir_has_tensorboard_and_config(tmp_path):
     run(tiny_cfg(tmp_path))
-    d = tmp_path / "experiments" / "tiny"
+    d = tmp_path / "experiments" / "cnn-film-demo" / "20260101T000000Z-tiny"
     assert (d / "config.json").exists()
+    assert (d / "run.json").exists()
     assert any((d / "tb").glob("events.out.tfevents.*"))

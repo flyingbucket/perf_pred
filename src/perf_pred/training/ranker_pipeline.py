@@ -13,8 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +32,14 @@ from perf_pred.data.features import cond_vector, signature, signature_stats
 from perf_pred.data.prep import build_manifest
 from perf_pred.data.probe_library import build_library, composition_target, load_library
 from perf_pred.data.schemas import Pair, SeriesPair
+from perf_pred.config import (
+    build_cfg,
+    default_stamp,
+    load_run_config,
+    run_dir as run_path,
+    write_config_snapshot,
+    write_run_meta,
+)
 from perf_pred.training.train import metrics, _pred_from_series
 
 _IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
@@ -480,8 +487,11 @@ def _drop_test(model, ranker, te, test: list[Pair], n_probes: int) -> dict:
 
 @dataclass
 class Plan6Cfg:
+    model: str = "cnn-film"
+    slug: str = "run"
+    stamp: str | None = None
+    config_file: Path | None = None
     run_root: Path = Path("experiments")
-    run_id: str | None = None
     epochs1: int = 150
     epochs2: int = 150
     epochs3: int = 200
@@ -496,10 +506,12 @@ class Plan6Cfg:
 
 
 def run(cfg: Plan6Cfg) -> dict:
-    run_id = cfg.run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_dir = cfg.run_root / run_id
+    stamp = cfg.stamp or default_stamp()
+    run_id = f"{stamp}-{cfg.slug}"
+    run_dir = run_path(cfg.run_root, cfg.model, cfg.slug, stamp)
     (run_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
-    (run_dir / "config.json").write_text(json.dumps(asdict(cfg), default=str, indent=2))
+    write_config_snapshot(run_dir, cfg)
+    run_meta = write_run_meta(run_dir, cfg, cfg.config_file)
     writer = SummaryWriter(log_dir=str(run_dir / "tb"))
 
     library = load_library(cfg.library) if cfg.library.exists() else build_library(cfg.library)
@@ -600,6 +612,9 @@ def run(cfg: Plan6Cfg) -> dict:
 
     report = {
         "run_id": run_id,
+        "model": cfg.model,
+        "slug": cfg.slug,
+        "git": run_meta["git"],
         "direction": f"{SRC_MACHINE} -> {DST_MACHINE}",
         "counts": {
             "hybrid_pairs": len(hybrid),
@@ -629,6 +644,8 @@ def _markdown(r: dict) -> str:
         "# Plan 6 report: hybrid pretrain + ranker + big finetune",
         "",
         f"run_id: {r['run_id']}",
+        f"model: {r.get('model')}/{r.get('slug')}"
+        + (f" (code {r['git']['short']}{' dirty' if r['git']['dirty'] else ''})" if r.get("git") else ""),
         f"direction: {r['direction']}",
         f"hybrid pairs {r['counts']['hybrid_pairs']} "
         f"(train/val/test {r['counts']['hybrid_train_val_test']}); "
@@ -677,37 +694,46 @@ def _markdown(r: dict) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--run-root", type=Path, default=Path("experiments"))
-    ap.add_argument("--run-id", type=str, default=None)
-    ap.add_argument("--epochs1", type=int, default=150)
-    ap.add_argument("--epochs2", type=int, default=150)
-    ap.add_argument("--epochs3", type=int, default=200)
-    ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--npz", type=Path, default=Path("data/demo/micro_npz"))
-    ap.add_argument("--processed", type=Path, default=Path("data/processed"))
-    ap.add_argument("--library", type=Path, default=Path("data/demo/probe_library.json"))
+    ap.add_argument("--config", type=Path, default=None, help="TOML run config, e.g. configs/cnn-film/plan6d.toml")
+    ap.add_argument("--model", type=str, default=None, help="override the model directory name")
+    ap.add_argument("--slug", type=str, default=None, help="override the run slug")
+    ap.add_argument("--stamp", type=str, default=None, help="UTC run stamp; defaults to now")
+    ap.add_argument("--run-root", type=Path, default=None)
+    ap.add_argument("--epochs1", type=int, default=None)
+    ap.add_argument("--epochs2", type=int, default=None)
+    ap.add_argument("--epochs3", type=int, default=None)
+    ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--npz", type=Path, default=None)
+    ap.add_argument("--processed", type=Path, default=None)
+    ap.add_argument("--library", type=Path, default=None)
     ap.add_argument("--pure-ablation", action="store_true")
     ap.add_argument("--stage1-checkpoint", type=Path, default=None)
     ap.add_argument("--ranker-checkpoint", type=Path, default=None)
-    ap.add_argument("--modes", type=str, default=",".join(TRAINED_VARIANTS))
+    ap.add_argument("--modes", type=str, default=None)
     args = ap.parse_args()
-    cfg = Plan6Cfg(
-        run_root=args.run_root,
-        run_id=args.run_id,
-        epochs1=args.epochs1,
-        epochs2=args.epochs2,
-        epochs3=args.epochs3,
-        seed=args.seed,
-        npz=args.npz,
-        processed=args.processed,
-        library=args.library,
-        pure_ablation=args.pure_ablation,
-        stage1_checkpoint=args.stage1_checkpoint,
-        ranker_checkpoint=args.ranker_checkpoint,
-        modes=tuple(args.modes.split(",")),
-    )
+
+    if args.config is not None:
+        meta, params = load_run_config(args.config)
+        cfg = build_cfg(Plan6Cfg, params)
+        cfg.model, cfg.slug = str(meta["model"]), str(meta["slug"])
+        cfg.config_file = args.config
+    else:
+        cfg = Plan6Cfg()
+    for name in ("model", "slug", "stamp", "run_root", "epochs1", "epochs2", "epochs3", "seed", "npz", "processed", "library"):
+        value = getattr(args, name)
+        if value is not None:
+            setattr(cfg, name, value)
+    if args.pure_ablation:
+        cfg.pure_ablation = True
+    if args.stage1_checkpoint is not None:
+        cfg.stage1_checkpoint = args.stage1_checkpoint
+    if args.ranker_checkpoint is not None:
+        cfg.ranker_checkpoint = args.ranker_checkpoint
+    if args.modes is not None:
+        cfg.modes = tuple(args.modes.split(","))
+
     report = run(cfg)
-    print(json.dumps({k: report[k] for k in ("counts", "stage1", "stage2", "stage3", "drop")}, indent=2))
+    print(json.dumps({k: report[k] for k in ("run_id", "model", "stage1", "stage2", "stage3", "drop")}, indent=2))
 
 
 if __name__ == "__main__":

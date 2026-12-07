@@ -4,10 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PERF_DATA=${PERF_DATA:-$HOME/CODE/perf_data}
-RUN_ID=${1:-$(date -u +%Y%m%dT%H%M%SZ)_plan6}
-EPOCHS1=${EPOCHS1:-150}
-EPOCHS2=${EPOCHS2:-150}
-EPOCHS3=${EPOCHS3:-200}
+CONFIG=${CONFIG:-configs/cnn-film/plan6d.toml}
+STAMP=${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
 PURE_ABLATION=${PURE_ABLATION:-0}
 
 echo "[1/6] process_raw"
@@ -26,10 +24,10 @@ done
 echo "[5/6] probe audit"
 uv run python -m perf_pred.audit.probe_audit
 echo "[6/6] train"
-mkdir -p "experiments/$RUN_ID"
-EXTRA=()
+
+RUN_DIR=$(uv run python -m perf_pred.config path --config "$CONFIG" --stamp "$STAMP")
+mkdir -p "$RUN_DIR"
+EXTRA=(--config "$CONFIG" --stamp "$STAMP")
 if [ "$PURE_ABLATION" = "1" ]; then EXTRA+=(--pure-ablation); fi
-uv run python -m perf_pred.training.ranker_pipeline \
-  --run-id "$RUN_ID" --epochs1 "$EPOCHS1" --epochs2 "$EPOCHS2" --epochs3 "$EPOCHS3" \
-  "${EXTRA[@]}" > "experiments/$RUN_ID/train.log" 2>&1
-echo "done: experiments/$RUN_ID/report.md"
+uv run python -m perf_pred.training.ranker_pipeline "${EXTRA[@]}" > "$RUN_DIR/train.log" 2>&1
+echo "done: $RUN_DIR/report.md"

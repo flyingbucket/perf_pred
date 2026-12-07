@@ -1,0 +1,17 @@
+# Plan 6 baseline: hybrid pretrain + composition ranker + big finetune.
+# Run: uv run python -m perf_pred.training.ranker_pipeline --config configs/cnn-film/plan6d.toml
+model = "cnn-film"
+slug = "plan6d"
+description = "hybrid pretrain + composition ranker + big finetune (plan 6 baseline)"
+
+epochs1 = 150
+epochs2 = 150
+epochs3 = 200
+seed = 42
+
+npz = "data/demo/micro_npz"
+processed = "data/processed"
+library = "data/demo/probe_library.json"
+
+modes = ["scratch", "uniform", "ranker"]
+pure_ablation = false

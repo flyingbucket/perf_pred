@@ -1,0 +1,11 @@
+# Plan 2/3 demo pipeline (translator + baselines + noise floor).
+# Run: uv run python -m perf_pred.training.train --config configs/cnn-film-demo/demo.toml
+model = "cnn-film-demo"
+slug = "demo"
+description = "plan 2/3 demo: translation CNN, identity/affine baselines, noise floor"
+
+epochs = 200
+lams = [0.0, 0.1, 1.0]
+seed = 42
+T = 128
+bidirectional = true

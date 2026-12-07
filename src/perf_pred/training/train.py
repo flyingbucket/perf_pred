@@ -1,15 +1,15 @@
 """Training loop, baselines, ablation, noise floor and report (Task 7).
 
-Each run owns experiments/<run_id>/ with config.json, tb/ and report.md.
-Launch with stdout/stderr redirected to experiments/<run_id>/train.log.
+Each run owns experiments/<model>/<stamp>-<slug>/ with config.json, run.json,
+checkpoints, tb/ and report.md.  Hyperparameters come from a hand-written TOML
+config; git state is detected at run start and stored in run.json.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import shutil
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -32,16 +32,27 @@ from perf_pred.models.cnn import ProgressCNN, reconstruct
 from perf_pred.data.prep import build_manifest
 from perf_pred.data.progress import to_progress
 from perf_pred.data.schemas import Pair
+from perf_pred.config import (
+    build_cfg,
+    default_stamp,
+    load_run_config,
+    run_dir as run_path,
+    write_config_snapshot,
+    write_run_meta,
+)
 
 from perf_pred.training.metrics import _IDX, _pred_from_series, metrics
 
 
 @dataclass
 class RunCfg:
+    model: str = "cnn-film-demo"
+    slug: str = "run"
+    stamp: str | None = None
+    config_file: Path | None = None
     epochs: int = 200
     lams: tuple[float, ...] = (0.0, 0.1, 1.0)
     run_root: Path = Path("experiments")
-    run_id: str | None = None
     report_path: Path = Path("data/demo/report.md")
     batch_size: int = 8
     patience: int = 30
@@ -161,10 +172,12 @@ def _micro_inventory(micro_root: Path) -> list[str]:
 def run(cfg: RunCfg) -> Report:
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
-    run_id = cfg.run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_dir = cfg.run_root / run_id
+    stamp = cfg.stamp or default_stamp()
+    run_id = f"{stamp}-{cfg.slug}"
+    run_dir = run_path(cfg.run_root, cfg.model, cfg.slug, stamp)
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "config.json").write_text(json.dumps(asdict(cfg), default=str, indent=2))
+    write_config_snapshot(run_dir, cfg)
+    run_meta = write_run_meta(run_dir, cfg, cfg.config_file)
     writer = SummaryWriter(log_dir=str(run_dir / "tb"))
 
     manifest = build_manifest(cfg.processed)
@@ -269,6 +282,8 @@ def run(cfg: RunCfg) -> Report:
         "# Minimal demo report",
         "",
         f"run_id: {run_id}",
+        f"model: {cfg.model}/{cfg.slug}"
+        + (f" (code {run_meta['git']['short']}{' dirty' if run_meta['git']['dirty'] else ''})"),
         "primary direction: magi_tp -> magi_desktop"
         + (" (bidirectional training)" if cfg.bidirectional else " (single direction)"),
         f"pairs: {len(pairs)} usable, {len(dropped)} dropped; T={cfg.T}; seed={cfg.seed}",
@@ -314,25 +329,39 @@ def run(cfg: RunCfg) -> Report:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--epochs", type=int, default=200)
-    ap.add_argument("--out", type=Path, default=Path("data/demo/report.md"))
-    ap.add_argument("--run-id", type=str, default=None)
-    ap.add_argument("--run-root", type=Path, default=Path("experiments"))
-    ap.add_argument("--lams", type=str, default="0,0.1,1")
+    ap.add_argument("--config", type=Path, default=None, help="TOML run config")
+    ap.add_argument("--model", type=str, default=None)
+    ap.add_argument("--slug", type=str, default=None)
+    ap.add_argument("--stamp", type=str, default=None, help="UTC run stamp; defaults to now")
+    ap.add_argument("--epochs", type=int, default=None)
+    ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--run-root", type=Path, default=None)
+    ap.add_argument("--lams", type=str, default=None)
     ap.add_argument("--pilot", type=str, default=None)
-    ap.add_argument("--micro-root", type=Path, default=Path("data/demo/micros"))
+    ap.add_argument("--micro-root", type=Path, default=None)
     ap.add_argument("--no-bidirectional", action="store_true")
     args = ap.parse_args()
-    cfg = RunCfg(
-        epochs=args.epochs,
-        report_path=args.out,
-        run_id=args.run_id,
-        run_root=args.run_root,
-        lams=tuple(float(x) for x in args.lams.split(",")),
-        pilot_benchmarks=tuple(args.pilot.split(",")) if args.pilot else None,
-        micro_root=args.micro_root,
-        bidirectional=not args.no_bidirectional,
-    )
+
+    if args.config is not None:
+        meta, params = load_run_config(args.config)
+        cfg = build_cfg(RunCfg, params)
+        cfg.model, cfg.slug = str(meta["model"]), str(meta["slug"])
+        cfg.config_file = args.config
+    else:
+        cfg = RunCfg()
+    for name in ("model", "slug", "stamp", "epochs", "run_root", "micro_root"):
+        value = getattr(args, name)
+        if value is not None:
+            setattr(cfg, name, value)
+    if args.out is not None:
+        cfg.report_path = args.out
+    if args.lams is not None:
+        cfg.lams = tuple(float(x) for x in args.lams.split(","))
+    if args.pilot is not None:
+        cfg.pilot_benchmarks = tuple(args.pilot.split(","))
+    if args.no_bidirectional:
+        cfg.bidirectional = False
+
     rep = run(cfg)
     print(json.dumps(rep.metrics, indent=2))
     print(f"report: {rep.path}")
