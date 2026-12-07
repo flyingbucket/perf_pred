@@ -93,6 +93,26 @@ def test_split_big_keeps_benchmarks_disjoint():
     assert len(names[0] | names[1] | names[2]) == 24
 
 
+def test_predict_uses_full_probe_bank_not_sample_index():
+    from perf_pred.demo.train_ranker import _predict
+
+    torch.manual_seed(0)
+    model = ProgressCNN(cond_dim=40, T=128)
+    L = len(PROBE_SPECS)
+    t = {
+        "x": torch.randn(4, 8, 128),
+        "cond": torch.randn(4, 40),
+        "gr": torch.rand(4, 6, 128),
+        "gd": torch.rand(4, 128),
+        "mask": torch.ones(4, 6, 128),
+        "probes": torch.rand(L, 7, 32),
+    }
+    w = torch.full((1, L), 1.0 / L)
+    for i in range(4):
+        pr, pd = _predict(model, t, w, True, i)
+        assert pr.shape == (6, 128) and pd.shape == (128,) and np.isfinite(pr).all()
+
+
 def test_stage1_and_stage2_smoke(tmp_path):
     from torch.utils.tensorboard import SummaryWriter
 

@@ -310,10 +310,12 @@ def _big_arrays(pairs: list[Pair], probes: np.ndarray, sig_stats) -> dict[str, n
 
 
 def _predict(model, t: dict[str, torch.Tensor], weights, use_probes: bool, i: int):
-    batch = {k: v[i : i + 1] for k, v in t.items() if k in ("x", "cond", "gr", "gd", "mask", "probes")}
+    """One held-out sample. `weights` is already the (1, L) row for it; the
+    probe bank is shared by all samples and must never be sliced by i."""
+    batch = {k: v[i : i + 1] for k, v in t.items() if k in ("x", "cond", "gr", "gd", "mask")}
+    batch["probes"] = t["probes"]
     with torch.no_grad():
-        pw = weights[i : i + 1] if weights is not None else None
-        pr, pd = _forward(model, batch, pw, use_probes)
+        pr, pd = _forward(model, batch, weights, use_probes)
     return (
         torch.expm1(pr[0]).clamp_min(0).numpy(),
         torch.exp(pd[0]).numpy(),
@@ -412,7 +414,7 @@ def train_stage3(
     acc = []
     pw_all = weights(te) if use_probes else None
     for i, p in enumerate(test):
-        pr, pd = _predict(model, te, pw_all, use_probes, i)
+        pr, pd = _predict(model, te, pw_all[i : i + 1] if pw_all is not None else None, use_probes, i)
         pred = type("P", (), {"rates": pr, "durations": pd})()
         gt = _pred_from_series(p.dst)
         acc.append(metrics(pred, gt, pair_mask(p.dst)))
