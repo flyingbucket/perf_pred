@@ -34,7 +34,7 @@ _STACKED = ("x", "cond", "gr", "gd", "mask", "target")
 
 
 def _tensor(a: Any) -> Tensor:
-    return torch.as_tensor(np.ascontiguousarray(a, dtype=np.float32))
+    return torch.as_tensor(np.ascontiguousarray(np.nan_to_num(a), dtype=np.float32))
 
 
 def normalize_cond(cond: np.ndarray) -> np.ndarray:
@@ -119,6 +119,8 @@ class PairDataset(Dataset):
 
 def collate(samples: list[dict[str, Tensor]]) -> dict[str, Tensor]:
     """Stack per-sample tensors; keep the shared probe bank in one copy."""
+    if not samples:
+        return {}
     batch = {
         k: torch.stack([s[k] for s in samples]) for k in _STACKED if k in samples[0]
     }

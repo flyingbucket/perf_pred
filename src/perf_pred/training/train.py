@@ -159,8 +159,13 @@ def _load_data(cfg: RunCfg) -> dict:
         for p in load_pairs(build_manifest(cfg.processed), cfg.processed, cfg.T)
         if p.benchmark
     ]
-    return {"hybrid": hybrid, "big": big, "probes": probes, "library": library,
-            "probe_missing": missing}
+    return {
+        "hybrid": hybrid,
+        "big": big,
+        "probes": probes,
+        "library": library,
+        "probe_missing": missing,
+    }
 
 
 def _splits(cfg: RunCfg, data: dict) -> dict:
@@ -172,10 +177,23 @@ def _splits(cfg: RunCfg, data: dict) -> dict:
     n_b_test = min(6, max(1, n_bench // 3))
     n_b_val = min(3, max(1, n_bench // 3))
     b_train, b_val, b_test = _split_big(big, n_b_test, n_b_val, cfg.seed)
+    for label, part in (
+        ("hybrid", (h_train, h_val, h_test)),
+        ("big", (b_train, b_val, b_test)),
+    ):
+        if any(not x for x in part):
+            raise SystemExit(
+                f"{label} split is empty (train/val/test = {[len(x) for x in part]}); "
+                "need at least three disjoint benchmarks"
+            )
     return {
         **data,
-        "h_train": h_train, "h_val": h_val, "h_test": h_test,
-        "b_train": b_train, "b_val": b_val, "b_test": b_test,
+        "h_train": h_train,
+        "h_val": h_val,
+        "h_test": h_test,
+        "b_train": b_train,
+        "b_val": b_val,
+        "b_test": b_test,
     }
 
 
@@ -211,7 +229,9 @@ def _weights(batch: dict[str, torch.Tensor], ranker, mode: str, n_probes: int):
 def _slice(batch: dict[str, torch.Tensor], i: int) -> dict[str, torch.Tensor]:
     """One sample of a full batch; the probe bank stays whole."""
     out = {
-        k: v[i : i + 1] for k, v in batch.items() if k in ("x", "cond", "gr", "gd", "mask")
+        k: v[i : i + 1]
+        for k, v in batch.items()
+        if k in ("x", "cond", "gr", "gd", "mask")
     }
     out["probes"] = batch["probes"]
     return out
@@ -220,8 +240,9 @@ def _slice(batch: dict[str, torch.Tensor], i: int) -> dict[str, torch.Tensor]:
 def _loss(model, ranker, batch, mode, cfg: RunCfg, lam_aux: float = 0.0):
     w = _weights(batch, ranker, mode, batch["probes"].shape[0])
     pr, pd = _forward(model, batch, w)
-    loss, _, _ = demo_loss(pr, pd, batch["gr"], batch["gd"], lam=cfg.lam,
-                           weight=batch["mask"])
+    loss, _, _ = demo_loss(
+        pr, pd, batch["gr"], batch["gd"], lam=cfg.lam, weight=batch["mask"]
+    )
     if lam_aux > 0 and mode == "ranker":
         ce = -(batch["target"] * torch.log(w + 1e-8)).sum(-1).mean()
         loss = loss + lam_aux * ce
@@ -284,21 +305,25 @@ def _train_mode(cfg: RunCfg, variant, split: dict, writer: SummaryWriter) -> dic
         with torch.no_grad():
             hv = float(_loss(model, ranker, h_va_b, variant.probes, cfg))
             bv = float(_loss(model, ranker, b_va_b, variant.probes, cfg))
-        writer.add_scalar(f"{variant.name}/hybrid_train", hsum / max(1, len(h_tr)), epoch)
+        writer.add_scalar(
+            f"{variant.name}/hybrid_train", hsum / max(1, len(h_tr)), epoch
+        )
         writer.add_scalar(f"{variant.name}/big_train", bsum / max(1, len(b_tr)), epoch)
         writer.add_scalar(f"{variant.name}/hybrid_val", hv, epoch)
         writer.add_scalar(f"{variant.name}/big_val", bv, epoch)
         writer.add_scalar(f"{variant.name}/aux", lam_aux, epoch)
-        history.append({
-            "epoch": epoch,
-            "hybrid_train": hsum / max(1, len(h_tr)),
-            "big_train": bsum / max(1, len(b_tr)),
-            "hybrid_val": hv,
-            "big_val": bv,
-            "aux": lam_aux,
-            "hybrid_steps": hsteps,
-            "big_steps": bsteps,
-        })
+        history.append(
+            {
+                "epoch": epoch,
+                "hybrid_train": hsum / max(1, len(h_tr)),
+                "big_train": bsum / max(1, len(b_tr)),
+                "hybrid_val": hv,
+                "big_val": bv,
+                "aux": lam_aux,
+                "hybrid_steps": hsteps,
+                "big_steps": bsteps,
+            }
+        )
         if bv < best - 1e-6:
             best, best_epoch, bad = bv, epoch, 0
             best_state = {
@@ -416,7 +441,7 @@ def _noise_floor(cfg: RunCfg) -> dict | None:
         if not base.exists():
             continue
 
-        def single_runs(rep: str) -> list[Path]:
+        def single_runs(rep: str, base: Path = base) -> list[Path]:
             return [
                 d
                 for d in sorted(base.glob(f"*_{rep}"))
@@ -457,15 +482,17 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
 
     # baselines
     rows, train, drops = {}, {}, {}
+    affine = fit_affine(split["b_train"]) if "affine" in BASELINES else None
     for name in BASELINES:
         acc = []
         for p in split["b_test"]:
-            pair = Pair(src=p.src, dst=p.dst, cond=cond,
-                        benchmark=p.benchmark, size=p.size)
+            pair = Pair(
+                src=p.src, dst=p.dst, cond=cond, benchmark=p.benchmark, size=p.size
+            )
             if name == "identity":
                 pred = identity(pair)
             else:
-                pred = fit_affine(split["b_train"]).predict(pair)
+                pred = affine.predict(pair)
             acc.append(metrics(pred, _pred_from_series(p.dst), pair_mask(p.dst)))
         rows[name] = {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
 
@@ -477,13 +504,17 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
 
     for name in cfg.modes:
         if name not in VARIANTS:
-            raise ValueError(f"unknown variant {name!r}; choose from {sorted(VARIANTS)}")
+            raise ValueError(
+                f"unknown variant {name!r}; choose from {sorted(VARIANTS)}"
+            )
         variant = VARIANTS[name]
         if not variant.trainable:
             continue
         out = _train_mode(cfg, variant, split, writer)
         model, ranker = out["model"], out["ranker"]
-        rows[name] = _mode_metrics(model, ranker, variant.probes, b_test, split["b_test"])
+        rows[name] = _mode_metrics(
+            model, ranker, variant.probes, b_test, split["b_test"]
+        )
         hybrid_test[name] = _mode_metrics(
             model, ranker, variant.probes, h_test, split["h_test"]
         )
@@ -491,8 +522,10 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
         if ranker is not None:
             drops[name] = _drop_test(model, ranker, b_test, split["b_test"])
         torch.save(
-            {"model": model.state_dict(),
-             "ranker": ranker.state_dict() if ranker is not None else None},
+            {
+                "model": model.state_dict(),
+                "ranker": ranker.state_dict() if ranker is not None else None,
+            },
             run_dir / "checkpoints" / f"end2end_{name}.pt",
         )
         if ranker is not None:
@@ -517,8 +550,16 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
             "hybrid": len(split["hybrid"]),
             "big": len(split["big"]),
             "split": {
-                "hybrid": [len(split["h_train"]), len(split["h_val"]), len(split["h_test"])],
-                "big": [len(split["b_train"]), len(split["b_val"]), len(split["b_test"])],
+                "hybrid": [
+                    len(split["h_train"]),
+                    len(split["h_val"]),
+                    len(split["h_test"]),
+                ],
+                "big": [
+                    len(split["b_train"]),
+                    len(split["b_val"]),
+                    len(split["b_test"]),
+                ],
             },
             "probe_missing": split.get("probe_missing", []),
         },
@@ -535,7 +576,9 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
         "drop": drops,
         "weights": _weight_report(
             train["ranker"]["ranker"], b_test, split["b_test"], split["library"]
-        ) if "ranker" in train else None,
+        )
+        if "ranker" in train
+        else None,
         "noise_floor": noise,
         "audit": audit,
         "big_test_benchmarks": sorted({p.benchmark for p in split["b_test"]}),
@@ -552,8 +595,13 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
 
 
 def _markdown(r: dict) -> str:
-    cols = ["log1p_rmse", "total_count_logratio", "duration_log_rmse",
-            "runtime_logratio", "shape_kl"]
+    cols = [
+        "log1p_rmse",
+        "total_count_logratio",
+        "duration_log_rmse",
+        "runtime_logratio",
+        "shape_kl",
+    ]
     lines = [
         "# End-to-end ranker + FiLM-CNN report",
         "",
@@ -565,8 +613,10 @@ def _markdown(r: dict) -> str:
             else ""
         ),
         f"direction: {r['direction']}",
-        f"hybrid {r['counts']['hybrid']} (train/val/test {r['counts']['split']['hybrid']}); "
-        f"big {r['counts']['big']} (train/val/test {r['counts']['split']['big']})",
+        (
+            f"hybrid {r['counts']['hybrid']} (train/val/test {r['counts']['split']['hybrid']}); "
+            f"big {r['counts']['big']} (train/val/test {r['counts']['split']['big']})"
+        ),
         f"held-out benchmarks: {r['big_test_benchmarks']}",
         "",
         "## Training",
@@ -603,15 +653,19 @@ def _markdown(r: dict) -> str:
         lines += [
             "",
             "## Ranker weights",
-            f"entropy mean/min: {w['entropy_mean']:.3f}/{w['entropy_min']:.3f} "
-            f"(uniform = {np.log(w['n_probes']):.3f})",
+            (
+                f"entropy mean/min: {w['entropy_mean']:.3f}/{w['entropy_min']:.3f} "
+                f"(uniform = {np.log(w['n_probes']):.3f})"
+            ),
             f"top-1 counts: {w['top1_counts']}",
         ]
     if r.get("noise_floor"):
         lines += [
             "",
-            f"noise floor log1p_rmse: {r['noise_floor']['log1p_rmse']:.4f} "
-            "(aggregated progress; bin-level variation is averaged out)",
+            (
+                f"noise floor log1p_rmse: {r['noise_floor']['log1p_rmse']:.4f} "
+                "(aggregated progress; bin-level variation is averaged out)"
+            ),
         ]
     lines += [
         "",

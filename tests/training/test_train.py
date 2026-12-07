@@ -64,17 +64,17 @@ def _data() -> dict:
 
 
 def tiny_cfg(tmp_path: Path, **kw) -> RunCfg:
-    base = dict(
-        model="cnn-film",
-        slug="tiny",
-        stamp="20260101T000000Z",
-        epochs=2,
-        batch_size=4,
-        patience=2,
-        T=32,
-        run_root=tmp_path / "experiments",
-        aux_epochs=1,
-    )
+    base = {
+        "model": "cnn-film",
+        "slug": "tiny",
+        "stamp": "20260101T000000Z",
+        "epochs": 2,
+        "batch_size": 4,
+        "patience": 2,
+        "T": 32,
+        "run_root": tmp_path / "experiments",
+        "aux_epochs": 1,
+    }
     base.update(kw)
     return RunCfg(**base)
 

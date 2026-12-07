@@ -12,13 +12,12 @@ This is the big-program branch of the data DAG::
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import numpy as np
 import polars as pl
 
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.channels import CHANNELS
 from perf_pred.data.features import cond_vector
 from perf_pred.data.layout import DEFAULT_LAYOUT, DataLayout
 from perf_pred.data.prep import Manifest
@@ -38,33 +37,10 @@ def pair_mask(ps: ProgressSeries) -> np.ndarray:
     return ps.target_mask(MASK_COVERAGE)
 
 
-def _load_micros(micro_root: Path, benchmark: str, T_m: int = 32) -> np.ndarray:
-    from perf_pred.data.micros import load_micro_series
-
-    mpath = micro_root / benchmark / "manifest.json"
-    if not mpath.exists():
-        return np.zeros((0, 7, T_m))
-    ids = json.loads(mpath.read_text())["micros"]
-    ids = [
-        i
-        for i in ids
-        if (micro_root / benchmark / i / "meta.json").exists()
-        and all(
-            (micro_root / benchmark / i / f"{g}.parquet").exists()
-            for g in ("base", "cache", "tlb")
-        )
-    ]
-    series = [load_micro_series(micro_root / benchmark / i, T_m) for i in ids]
-    if not series:
-        return np.zeros((0, 7, T_m))
-    return np.stack([s.rates for s in series])
-
-
 def pairs_from_manifest(
     manifest: Manifest,
     processed_dir: Path,
     T: int,
-    micro_root: Path = DEFAULT_LAYOUT.micros,
     layout: DataLayout = DEFAULT_LAYOUT,
 ) -> list[Pair]:
     """Build big-program ``Pair`` objects from a manifest and processed tree."""
@@ -97,7 +73,6 @@ def pairs_from_manifest(
                 cond=cond.copy(),
                 benchmark=p["benchmark"],
                 size=p["size"],
-                micros=_load_micros(micro_root, p["benchmark"]),
             )
         )
     return pairs

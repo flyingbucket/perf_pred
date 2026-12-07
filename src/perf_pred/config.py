@@ -12,9 +12,9 @@ Hyperparameters are hand-written in ``configs/<model>/<slug>.toml``.  Only
 top-level key maps to a field of the run's config dataclass::
 
     model = "cnn-film"
-    slug = "plan6d"
-    description = "hybrid pretrain + ranker + big finetune"
-    epochs1 = 150
+    slug = "end2end"
+    description = "single-loop ranker + FiLM-CNN"
+    epochs = 150
     modes = ["scratch", "uniform", "ranker"]
 
 The ``git`` block in ``run.json`` is never written by hand: it is detected

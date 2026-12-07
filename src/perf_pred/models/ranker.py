@@ -70,9 +70,7 @@ class Ranker(nn.Module):
         self.q = nn.Linear(emb, emb)
         self.k = nn.Linear(emb, emb)
         self.v = nn.Linear(emb, emb)
-        self.score = nn.Sequential(
-            nn.Linear(emb, emb), nn.ReLU(), nn.Linear(emb, 1)
-        )
+        self.score = nn.Sequential(nn.Linear(emb, emb), nn.ReLU(), nn.Linear(emb, 1))
         nn.init.zeros_(self.score[-1].weight)
         nn.init.zeros_(self.score[-1].bias)
         self.n_probes = n_probes
@@ -82,6 +80,10 @@ class Ranker(nn.Module):
         self, x: torch.Tensor, probes: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """``x`` (B,8,T), ``probes`` (L,7,Tm) -> weights (B,L), attn (B,L,T)."""
+        if probes.shape[0] != self.n_probes:
+            raise ValueError(
+                f"probe bank has {probes.shape[0]} rows, ranker expects {self.n_probes}"
+            )
         src = self.src_enc(x)  # (B, T, emb)
         probe_tok = self.probe_enc(probes)  # (L, emb)
         q = self.q(probe_tok).unsqueeze(0)  # (1, L, emb)

@@ -112,9 +112,6 @@ class Pair:
     cond: FloatArray  # (40,) raw concat of source and destination static vectors
     benchmark: str
     size: str
-    micros: FloatArray = field(
-        default_factory=lambda: np.zeros((0, 7, 32))
-    )  # (M, 7, 32)
 
 
 @dataclass(eq=False)

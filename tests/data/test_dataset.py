@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import numpy as np
-import polars as pl
 
 from perf_pred.data.dataset import (
     load_pairs,
@@ -88,53 +87,6 @@ def test_load_pairs_direction_tp_to_desktop():
     assert p.src.meta["machine"] == "magi_tp"
     assert p.dst.meta["machine"] == "magi_desktop"
     assert np.allclose(p.cond[:20], vector(Path("data/machines/magi_tp/static.toml")))
-
-
-def test_pair_micros_loaded_and_missing_zero(tmp_path):
-    import json
-
-    from perf_pred.data.micros import GROUPS
-
-    bench = "505.mcf_r"
-    mroot = tmp_path / "micros"
-    mdir = mroot / bench / "m1"
-    mdir.mkdir(parents=True)
-    t0 = 1_000_000_000
-    for group, evs in [
-        ("base", CHANNELS[:4]),
-        ("cache", CHANNELS[4:6]),
-        ("tlb", CHANNELS[6:]),
-    ]:
-        rows = [
-            {
-                "machine": "magi_desktop",
-                "spec_config": "micro",
-                "benchmark": "micro",
-                "size": "ref",
-                "run_id": f"micro_m1_{group}",
-                "event_group": group,
-                "timestamp_mono_ns": t0 + j * 100_000_000,
-                "event": ev,
-                "value": 1000,
-                "unit": "",
-                "enabled_ns": 100_000_000,
-                "running_ns": 100_000_000,
-                "enabled_pct": 100.0,
-            }
-            for ev in evs
-            for j in range(200)
-        ]
-        pl.DataFrame(rows).write_parquet(mdir / f"{group}.parquet")
-    (mdir / "meta.json").write_text(
-        json.dumps({"micro_id": "m1", "status": "valid", "duration_s": 20.0})
-    )
-    (mroot / bench / "manifest.json").write_text(json.dumps({"micros": ["m1"]}))
-    m = build_manifest(PROCESSED)
-    pairs = load_pairs(m, PROCESSED, T=128, micro_root=mroot)
-    with_m = [p for p in pairs if p.benchmark == bench][0]
-    without = [p for p in pairs if p.benchmark != bench][0]
-    assert with_m.micros.shape == (1, 7, 32)
-    assert without.micros.shape == (0, 7, 32)
 
 
 def test_pair_mask_targets_six_channels_and_holes():
