@@ -27,7 +27,7 @@ class RankerEncoder(nn.Module):
         self.c3 = nn.Conv1d(emb, emb, 7, padding=12, dilation=4)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        z = torch.relu(self.c1(x))
+        z = torch.relu(self.c1(torch.nan_to_num(x)))
         z = torch.relu(self.c2(z))
         z = torch.relu(self.c3(z))
         return z.transpose(1, 2)

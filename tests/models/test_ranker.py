@@ -72,3 +72,12 @@ def test_batch_size_one_works():
     x, probes = _inputs(b=1)
     w, attn = Ranker(n_probes=16)(x, probes)
     assert w.shape == (1, 16) and attn.shape == (1, 16, 128)
+
+
+def test_nan_and_zero_inputs_stay_finite():
+    x, probes = _inputs()
+    x[0, 0, 0] = float("nan")
+    x[1] = 0.0
+    w, attn = Ranker(n_probes=16)(x, probes)
+    assert torch.isfinite(w).all() and torch.isfinite(attn).all()
+    assert torch.allclose(w.sum(-1), torch.ones(4), atol=1e-6)
