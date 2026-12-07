@@ -64,7 +64,12 @@ def load_pairs_corpus(
 def load_probe_bank(
     npz_root: Path, library: dict, machine: str, T_m: int = 32
 ) -> tuple[np.ndarray, list[str]]:
-    """(L, 7, T_m) target-machine probe series plus missing probe names."""
+    """(L, 7, T_m) log1p target-machine probe rates plus missing probe names.
+
+    The probe bank goes through the same MicroEncoder as auxiliary micro
+    series, so it must use the same rate transform as model_input(): raw
+    counters reach 1e10 and overflow the encoder otherwise.
+    """
     bank = np.zeros((library["n"], 7, T_m), dtype=np.float64)
     missing = []
     for i, probe in enumerate(library["probes"]):
@@ -74,5 +79,5 @@ def load_probe_bank(
             missing.append(probe["name"])
             continue
         ps, _ = load_series(path)
-        bank[i] = ps.rates
+        bank[i] = np.log1p(ps.rates)
     return bank, missing

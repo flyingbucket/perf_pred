@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from perf_pred.demo.corpus import SeriesPair
+from perf_pred.demo.corpus import SeriesPair, load_probe_bank
 from perf_pred.demo.dataset import Pair
 from perf_pred.demo.model import ProgressCNN, Ranker, reconstruct
 from perf_pred.demo.reparam import ProgressSeries
@@ -38,6 +38,27 @@ def _ps(seed: int) -> ProgressSeries:
 def _series_pair(i: int, shares: dict | None = None) -> SeriesPair:
     return SeriesPair(src=_ps(i), dst=_ps(i + 100), bench=f"hybrid_cfg{i:03d}_r",
                       src_meta={"shares": shares or {}}, dst_meta={})
+
+
+def test_probe_bank_log1p_matches_model_input_scale(tmp_path):
+    """Raw counters reach 1e10; the encoder must see log1p like model_input."""
+    import json
+
+    root = tmp_path / "magi_desktop"
+    root.mkdir()
+    raw = np.full((7, 32), 2.5e10)
+    np.savez(
+        root / "probe_cfg000.npz",
+        rates=raw,
+        durations=np.full(32, 0.5),
+        coverage=np.ones((7, 32)),
+        meta=np.array(json.dumps({"i_total": 1.0})),
+    )
+    lib = {"n": 1, "probes": [{"name": "probe", "fn": "fma", "bench": "probe_cfg000_r"}]}
+    bank, missing = load_probe_bank(tmp_path, lib, "magi_desktop")
+    assert missing == []
+    assert np.allclose(bank[0], np.log1p(raw))
+    assert bank.max() < 30.0
 
 
 def test_signature_shape_and_stats():
