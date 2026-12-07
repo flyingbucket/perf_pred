@@ -9,8 +9,8 @@ wheels/
 # Virtual environments
 .venv
 
-# data dir 
-data/
+# data dir (repo-root only; src/perf_pred/data is a package)
+/data/
 
 # experiments
 experiments/

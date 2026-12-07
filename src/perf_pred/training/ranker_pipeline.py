@@ -21,27 +21,29 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from perf_pred.demo.baselines import fit_affine, identity
-from perf_pred.demo.corpus import (
+from perf_pred.models.baselines import fit_affine, identity
+from perf_pred.data.corpus import (
     DST_MACHINE,
     SRC_MACHINE,
     SeriesPair,
     load_pairs_corpus,
     load_probe_bank,
 )
-from perf_pred.demo.dataset import Pair, load_pairs, model_input, pair_mask
-from perf_pred.demo.losses import demo_loss
-from perf_pred.demo.model import ProgressCNN, Ranker, reconstruct
-from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS, build_manifest
-from perf_pred.demo.signature import (
+from perf_pred.data.dataset import Pair, load_pairs, model_input, pair_mask
+from perf_pred.training.losses import demo_loss
+from perf_pred.models.cnn import ProgressCNN, reconstruct
+from perf_pred.models.ranker import Ranker
+from perf_pred.models.variants import BASELINES, TRAINED_VARIANTS, VARIANTS, Variant
+from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS, build_manifest
+from perf_pred.data.signature import (
     build_library,
     composition_target,
     load_library,
     signature,
     signature_stats,
 )
-from perf_pred.demo.static_feats import vector
-from perf_pred.demo.train import metrics, _pred_from_series
+from perf_pred.data.static_feats import vector
+from perf_pred.training.train import metrics, _pred_from_series
 
 _IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
 
@@ -353,7 +355,7 @@ def train_stage3(
     test: list[Pair],
     probes: np.ndarray,
     writer: SummaryWriter,
-    mode: str,
+    variant: Variant,
     init_model: dict | None = None,
     ranker: Ranker | None = None,
     sig_stats=None,
@@ -368,11 +370,11 @@ def train_stage3(
     va = _tensors(_big_arrays(val, probes, sig_stats))
     te = _tensors(_big_arrays(test, probes, sig_stats))
     tr = _tensors(arrays)
-    use_probes = mode != "scratch"
-    use_ranker = mode == "ranker"
+    use_probes = variant.probes != "off"
+    use_ranker = variant.probes == "ranker"
     n = len(train)
     model = ProgressCNN(cond_dim=40, T=128)
-    if init_model is not None and mode != "scratch":
+    if init_model is not None:
         model.load_state_dict(init_model)
     params = list(model.parameters())
     if use_ranker:
@@ -421,7 +423,7 @@ def train_stage3(
             pr, pd = _forward(model, va, vw, use_probes)
             vl, _, _ = demo_loss(pr, pd, va["gr"], va["gd"], lam=lam, weight=va["mask"])
         vl = float(vl)
-        writer.add_scalar(f"stage3-{mode}/val_loss", vl, epoch)
+        writer.add_scalar(f"stage3-{variant.name}/val_loss", vl, epoch)
         if vl < best - 1e-6:
             best, bad = vl, 0
             best_state = {k: v.clone() for k, v in model.state_dict().items()}
@@ -503,7 +505,7 @@ class Plan6Cfg:
     pure_ablation: bool = False
     stage1_checkpoint: Path | None = None
     ranker_checkpoint: Path | None = None
-    modes: tuple[str, ...] = ("scratch", "uniform", "ranker")
+    modes: tuple[str, ...] = TRAINED_VARIANTS
 
 
 def run(cfg: Plan6Cfg) -> dict:
@@ -566,7 +568,7 @@ def run(cfg: Plan6Cfg) -> dict:
     # ---- baselines on big test
     cond = _normalize_cond(_cond_vector())
     base_rows = {}
-    for name in ("identity", "affine"):
+    for name in BASELINES:
         acc = []
         for p in big_test:
             gt = _pred_from_series(p.dst)
@@ -579,28 +581,30 @@ def run(cfg: Plan6Cfg) -> dict:
     rows = dict(base_rows)
     drops = {}
     runs = []
-    for mode in cfg.modes:
-        if mode == "scratch":
-            init, use_ranker = None, False
-        elif mode == "uniform":
-            init, use_ranker = s1.model.state_dict(), False
-        elif mode == "ranker":
-            init, use_ranker = s1.model.state_dict(), True
-        elif mode == "pure-uniform":
-            init, use_ranker = (pure_model.state_dict() if pure_model is not None else s1.model.state_dict()), False
+    for name in cfg.modes:
+        if name not in VARIANTS:
+            raise ValueError(f"unknown variant {name!r}; choose from {sorted(VARIANTS)}")
+        variant = VARIANTS[name]
+        if not variant.trainable:
+            continue  # identity/affine are computed above
+        if variant.init == "none":
+            init = None
+        elif variant.init == "pure":
+            init = (pure_model or s1.model).state_dict()
         else:
-            raise ValueError(mode)
+            init = s1.model.state_dict()
+        use_ranker = variant.probes == "ranker"
         r = train_stage3(
-            big_train, big_val, big_test, probes, writer, mode,
+            big_train, big_val, big_test, probes, writer, variant,
             init_model=init, ranker=ranker if use_ranker else None,
             sig_stats=big_sig_stats, epochs=cfg.epochs3, seed=cfg.seed,
         )
         agg, model, drop = r
-        rows[mode] = agg
+        rows[variant.name] = agg
         runs.append(model)
         if drop is not None:
-            drops[mode] = drop
-        torch.save(model.state_dict(), run_dir / "checkpoints" / f"stage3_{mode}.pt")
+            drops[variant.name] = drop
+        torch.save(model.state_dict(), run_dir / "checkpoints" / f"stage3_{variant.name}.pt")
 
     audit = None
     audit_path = Path("data/demo/probe_audit.json")
@@ -698,7 +702,7 @@ def main() -> None:
     ap.add_argument("--pure-ablation", action="store_true")
     ap.add_argument("--stage1-checkpoint", type=Path, default=None)
     ap.add_argument("--ranker-checkpoint", type=Path, default=None)
-    ap.add_argument("--modes", type=str, default="scratch,uniform,ranker")
+    ap.add_argument("--modes", type=str, default=",".join(TRAINED_VARIANTS))
     args = ap.parse_args()
     cfg = Plan6Cfg(
         run_root=args.run_root,

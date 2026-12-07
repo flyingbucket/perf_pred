@@ -4,8 +4,8 @@ import json
 import numpy as np
 import polars as pl
 
-from perf_pred.demo.micro_adapter import build_micro_npz
-from perf_pred.demo.prep import CHANNELS
+from perf_pred.data.micro_adapter import build_micro_npz
+from perf_pred.data.prep import CHANNELS
 
 
 def test_build_micro_npz_per_config(tmp_path):

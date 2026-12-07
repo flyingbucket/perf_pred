@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS, Manifest
-from perf_pred.demo.reparam import ProgressSeries, to_progress
-from perf_pred.demo.static_feats import vector
+from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS, Manifest
+from perf_pred.data.reparam import ProgressSeries, to_progress
+from perf_pred.data.static_feats import vector
 
 MASK_COVERAGE = 0.8
 
@@ -37,7 +37,7 @@ def pair_mask(ps: ProgressSeries) -> np.ndarray:
 
 
 def _load_micros(micro_root: Path, benchmark: str, T_m: int = 32) -> np.ndarray:
-    from perf_pred.demo.micros import load_micro_series
+    from perf_pred.data.micros import load_micro_series
 
     mpath = micro_root / benchmark / "manifest.json"
     if not mpath.exists():

@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from perf_pred.demo.prep import (
+from perf_pred.data.prep import (
     CHANNELS,
     build_manifest,
     quality_gate,

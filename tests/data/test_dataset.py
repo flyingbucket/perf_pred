@@ -4,14 +4,14 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from perf_pred.demo.dataset import (
+from perf_pred.data.dataset import (
     load_pairs,
     model_input,
     pair_mask,
     split_by_benchmark,
 )
-from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS, build_manifest
-from perf_pred.demo.reparam import ProgressSeries
+from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS, build_manifest
+from perf_pred.data.reparam import ProgressSeries
 
 PROCESSED = Path("data/processed")
 
@@ -28,7 +28,7 @@ def _ps(seed: int) -> ProgressSeries:
 
 
 def fake_pairs(n: int):
-    from perf_pred.demo.dataset import Pair
+    from perf_pred.data.dataset import Pair
 
     return [
         Pair(src=_ps(i), dst=_ps(i + 100), cond=np.zeros(40), benchmark=f"b{i:02d}", size="ref")
@@ -37,7 +37,7 @@ def fake_pairs(n: int):
 
 
 def fake_pairs_with_sizes():
-    from perf_pred.demo.dataset import Pair
+    from perf_pred.data.dataset import Pair
 
     ps = []
     for i in range(20):
@@ -68,7 +68,7 @@ def test_cond_dim_and_input_channels():
 
 
 def test_load_pairs_direction_tp_to_desktop():
-    from perf_pred.demo.static_feats import vector
+    from perf_pred.data.static_feats import vector
 
     m = build_manifest(PROCESSED)
     p = load_pairs(m, PROCESSED, T=128)[0]
@@ -80,7 +80,7 @@ def test_load_pairs_direction_tp_to_desktop():
 def test_pair_micros_loaded_and_missing_zero(tmp_path):
     import json
 
-    from perf_pred.demo.micros import GROUPS
+    from perf_pred.data.micros import GROUPS
 
     bench = "505.mcf_r"
     mroot = tmp_path / "micros"

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from perf_pred.demo.reparam import ProgressSeries
+from perf_pred.data.reparam import ProgressSeries
 
 SRC_MACHINE = "magi_tp"
 DST_MACHINE = "magi_desktop"

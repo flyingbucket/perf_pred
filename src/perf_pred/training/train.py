@@ -17,8 +17,8 @@ import polars as pl
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from perf_pred.demo.baselines import Pred, fit_affine, identity
-from perf_pred.demo.dataset import (
+from perf_pred.models.baselines import Pred, fit_affine, identity
+from perf_pred.data.dataset import (
     Pair,
     apply_cond_stats,
     cond_stats,
@@ -27,12 +27,12 @@ from perf_pred.demo.dataset import (
     pair_mask,
     split_by_benchmark,
 )
-from perf_pred.demo.losses import demo_loss
-from perf_pred.demo.model import ProgressCNN, reconstruct
-from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS, build_manifest
-from perf_pred.demo.reparam import to_progress
+from perf_pred.training.losses import demo_loss
+from perf_pred.models.cnn import ProgressCNN, reconstruct
+from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS, build_manifest
+from perf_pred.data.reparam import to_progress
 
-_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
+from perf_pred.training.metrics import _IDX, _pred_from_series, metrics
 
 
 @dataclass
@@ -63,32 +63,6 @@ class Report:
     train_benchmarks: set = field(default_factory=set)
     val_benchmarks: set = field(default_factory=set)
     metrics: dict = field(default_factory=dict)
-
-
-def _pred_from_series(ps) -> Pred:
-    return Pred(rates=ps.rates[_IDX].copy(), durations=ps.durations.copy())
-
-
-def metrics(pred: Pred, gt: Pred, weight: np.ndarray) -> dict:
-    w = torch.tensor(weight)
-    r_hat = torch.tensor(pred.rates, dtype=torch.float32)
-    r = torch.tensor(gt.rates, dtype=torch.float32)
-    d_hat = torch.tensor(pred.durations, dtype=torch.float32)
-    d = torch.tensor(gt.durations, dtype=torch.float32)
-    rmse = torch.sqrt((((torch.log1p(r_hat) - torch.log1p(r)) ** 2) * w).sum() / w.sum().clamp_min(1))
-    c_hat, c = r_hat * d_hat * w, r * d * w
-    tot = (torch.log(c_hat.sum(-1) + 1e-6) - torch.log(c.sum(-1) + 1e-6)).abs().mean()
-    dw = (w.max(dim=0).values > 0).float()
-    dlog = torch.sqrt((((torch.log(d_hat) - torch.log(d)) ** 2) * dw).sum() / dw.sum().clamp_min(1))
-    runtime = (torch.log((d_hat * dw).sum() + 1e-9) - torch.log((d * dw).sum() + 1e-9)).abs()
-    _, _, shape = demo_loss(torch.log1p(r_hat), torch.log(d_hat), r, d, lam=0.0, weight=w)
-    return {
-        "log1p_rmse": float(rmse),
-        "total_count_logratio": float(tot),
-        "duration_log_rmse": float(dlog),
-        "runtime_logratio": float(runtime),
-        "shape_kl": float(shape),
-    }
 
 
 def _samples(pairs: list[Pair], reverse: bool, use_micros: bool = True):

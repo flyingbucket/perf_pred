@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from perf_pred.demo.reparam import ProgressSeries
+from perf_pred.data.reparam import ProgressSeries
 
 SIGNATURE_FEATURES = [f"mean_rate_{i}" for i in range(7)] + [
     f"std_rate_{i}" for i in range(7)

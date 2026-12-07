@@ -10,7 +10,7 @@ Checks three properties of the static machine-level probe library L:
 
 Run after the adapter::
 
-    uv run python -m perf_pred.demo.probe_audit
+    uv run python -m perf_pred.audit.probe_audit
 """
 from __future__ import annotations
 
@@ -19,15 +19,15 @@ from pathlib import Path
 
 import numpy as np
 
-from perf_pred.demo.corpus import (
+from perf_pred.data.corpus import (
     DST_MACHINE,
     SRC_MACHINE,
     load_corpus,
     load_pairs_corpus,
 )
-from perf_pred.demo.dataset import load_pairs
-from perf_pred.demo.prep import build_manifest
-from perf_pred.demo.signature import (
+from perf_pred.data.dataset import load_pairs
+from perf_pred.data.prep import build_manifest
+from perf_pred.data.signature import (
     apply_signature_stats,
     build_library,
     load_library,

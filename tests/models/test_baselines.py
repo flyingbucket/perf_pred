@@ -1,10 +1,10 @@
 """Task 5 tests: identity and per-channel log-affine baselines."""
 import numpy as np
 
-from perf_pred.demo.baselines import fit_affine, identity
-from perf_pred.demo.dataset import Pair
-from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS
-from perf_pred.demo.reparam import ProgressSeries
+from perf_pred.models.baselines import fit_affine, identity
+from perf_pred.data.dataset import Pair
+from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.reparam import ProgressSeries
 
 
 def _ps(seed: int) -> ProgressSeries:

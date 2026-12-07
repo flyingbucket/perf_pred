@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from perf_pred.demo.prep import CHANNELS, build_manifest, norm_event
+from perf_pred.data.prep import CHANNELS, build_manifest, norm_event
 
 
 @dataclass

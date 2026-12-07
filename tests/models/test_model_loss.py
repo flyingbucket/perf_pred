@@ -2,8 +2,8 @@
 import numpy as np
 import torch
 
-from perf_pred.demo.losses import demo_loss
-from perf_pred.demo.model import ProgressCNN
+from perf_pred.training.losses import demo_loss
+from perf_pred.models.cnn import ProgressCNN
 
 
 def gt_fixture():
@@ -35,8 +35,8 @@ def test_heads_zero_initialized_at_construction():
 
 
 def test_zero_init_residual_equals_source():
-    from perf_pred.demo.model import reconstruct
-    from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS
+    from perf_pred.models.cnn import reconstruct
+    from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS
 
     m = ProgressCNN()
     for head in (m.rate_head, m.dur_head):
@@ -56,7 +56,7 @@ def test_param_budget():
 
 
 def test_micro_encoder_zero_input_zero_output():
-    from perf_pred.demo.model import MicroEncoder
+    from perf_pred.models.cnn import MicroEncoder
 
     enc = MicroEncoder()
     out = enc(torch.zeros(2, 3, 7, 32))

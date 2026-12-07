@@ -21,8 +21,8 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from perf_pred.demo.prep import CHANNELS
-from perf_pred.demo.reparam import to_progress
+from perf_pred.data.prep import CHANNELS
+from perf_pred.data.reparam import to_progress
 
 _CFG_RE = re.compile(r"^(?P<family>.+)_cfg(?P<idx>\d+)_r(?:_(?P<size>[a-z]+))?$")
 

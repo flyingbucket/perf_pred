@@ -9,7 +9,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS
 
 _TARGET_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
 _DUR_ROW = len(CHANNELS)
@@ -35,23 +35,6 @@ class MicroEncoder(nn.Module):
         z = self.proj(z).reshape(b, m, -1)
         out = z.mean(dim=1)
         return out * (micros.abs().sum(dim=(1, 2, 3)) > 0).float().unsqueeze(-1)
-
-
-class Ranker(nn.Module):
-    """Source-program signature -> soft weights over the probe library L.
-
-    Hard top-k is for reporting only; training uses the soft distribution so
-    gradients reach the signature encoder and the probe mix.
-    """
-
-    def __init__(self, sig_dim: int = 16, n_probes: int = 16, hidden: int = 32, temperature: float = 1.0):
-        super().__init__()
-        self.net = nn.Sequential(nn.Linear(sig_dim, hidden), nn.ReLU(), nn.Linear(hidden, n_probes))
-        self.temperature = temperature
-
-    def forward(self, sig: torch.Tensor) -> torch.Tensor:
-        logits = self.net(sig) / self.temperature
-        return torch.softmax(logits, dim=-1)
 
 
 class FiLM(nn.Module):

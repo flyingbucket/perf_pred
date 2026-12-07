@@ -16,20 +16,20 @@ echo "[2/6] copy processed"
 rsync -a "$PERF_DATA/data/processed/" data/processed/
 echo "[3/6] pure adapter"
 for m in magi_desktop magi_tp; do
-  uv run python -m perf_pred.demo.micro_adapter pure --machine "$m" --out data/demo/micro_npz
+  uv run python -m perf_pred.data.micro_adapter pure --machine "$m" --out data/demo/micro_npz
 done
 echo "[4/6] hybrid adapter"
 for m in magi_desktop magi_tp; do
-  uv run python -m perf_pred.demo.micro_adapter compositions --machine "$m"
-  uv run python -m perf_pred.demo.micro_adapter hybrid --machine "$m" --out data/demo/micro_npz
+  uv run python -m perf_pred.data.micro_adapter compositions --machine "$m"
+  uv run python -m perf_pred.data.micro_adapter hybrid --machine "$m" --out data/demo/micro_npz
 done
 echo "[5/6] probe audit"
-uv run python -m perf_pred.demo.probe_audit
+uv run python -m perf_pred.audit.probe_audit
 echo "[6/6] train"
 mkdir -p "experiments/$RUN_ID"
 EXTRA=()
 if [ "$PURE_ABLATION" = "1" ]; then EXTRA+=(--pure-ablation); fi
-uv run python -m perf_pred.demo.train_ranker \
+uv run python -m perf_pred.training.ranker_pipeline \
   --run-id "$RUN_ID" --epochs1 "$EPOCHS1" --epochs2 "$EPOCHS2" --epochs3 "$EPOCHS3" \
   "${EXTRA[@]}" > "experiments/$RUN_ID/train.log" 2>&1
 echo "done: experiments/$RUN_ID/report.md"

@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from perf_pred.demo.dataset import Pair
-from perf_pred.demo.prep import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.dataset import Pair
+from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS
 
 EPS = 1e-6
 _IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]

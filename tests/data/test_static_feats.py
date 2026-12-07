@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
-from perf_pred.demo.static_feats import FEATURE_ORDER, vector
+from perf_pred.data.static_feats import FEATURE_ORDER, vector
 
 
 def test_vector_dim_and_order():

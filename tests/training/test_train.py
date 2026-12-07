@@ -1,7 +1,7 @@
 """Task 7 tests: training loop produces report with baselines and ablation."""
 from pathlib import Path
 
-from perf_pred.demo.train import RunCfg, run
+from perf_pred.training.train import RunCfg, run
 
 
 def tiny_cfg(tmp_path: Path) -> RunCfg:

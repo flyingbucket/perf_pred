@@ -4,18 +4,19 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from perf_pred.demo.corpus import SeriesPair, load_probe_bank
-from perf_pred.demo.dataset import Pair
-from perf_pred.demo.model import ProgressCNN, Ranker, reconstruct
-from perf_pred.demo.reparam import ProgressSeries
-from perf_pred.demo.signature import (
+from perf_pred.data.corpus import SeriesPair, load_probe_bank
+from perf_pred.data.dataset import Pair
+from perf_pred.models.cnn import ProgressCNN, reconstruct
+from perf_pred.models.ranker import Ranker
+from perf_pred.data.reparam import ProgressSeries
+from perf_pred.data.signature import (
     SIGNATURE_DIM,
     PROBE_SPECS,
     composition_target,
     signature,
     signature_stats,
 )
-from perf_pred.demo.train_ranker import (
+from perf_pred.training.ranker_pipeline import (
     _check_plans,
     _probe_weights,
     _normalize_cond,
@@ -130,7 +131,7 @@ def test_split_big_keeps_benchmarks_disjoint():
 
 
 def test_predict_uses_full_probe_bank_not_sample_index():
-    from perf_pred.demo.train_ranker import _predict
+    from perf_pred.training.ranker_pipeline import _predict
 
     torch.manual_seed(0)
     model = ProgressCNN(cond_dim=40, T=128)

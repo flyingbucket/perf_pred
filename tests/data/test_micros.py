@@ -2,8 +2,8 @@
 import numpy as np
 import polars as pl
 
-from perf_pred.demo.micros import duration_status, load_micro_series, parse_perf_csv
-from perf_pred.demo.prep import CHANNELS
+from perf_pred.data.micros import duration_status, load_micro_series, parse_perf_csv
+from perf_pred.data.prep import CHANNELS
 
 
 def test_parse_perf_csv_counts_and_timestamps(tmp_path):
