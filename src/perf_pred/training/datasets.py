@@ -2,18 +2,16 @@
 
 ``perf_pred.data`` builds ``Pair`` / ``SeriesPair`` / probe banks in numpy;
 this module is the only place that turns them into tensor samples and batches.
-Samples are dictionaries with a fixed key set:
+
+One sample:
 
     x      (8, T)    source log1p rates + log duration
     cond   (40,)     static machine-pair features
     gr     (6, T)    target rates in TARGET_CHANNELS order
     gd     (T,)      target bin durations
     mask   (6, T)    coverage mask over target channels
-    sig    (16,)     source signature, optionally standardized
-    target (L,)      probe distribution (ranker only)
-    weights(L,)      probe weights, uniform without a composition target
+    target (L,)      probe distribution from composition shares, else uniform
     probes (L,7,Tm)  shared probe bank, attached once per batch
-    micros (M,7,32)  legacy per-benchmark micro series (demo only)
 """
 
 from __future__ import annotations
@@ -27,12 +25,12 @@ from torch.utils.data import DataLoader, Dataset
 
 from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
 from perf_pred.data.dataset import model_input, pair_mask
-from perf_pred.data.features import cond_vector, signature
+from perf_pred.data.features import cond_vector
 from perf_pred.data.probe_library import composition_target
 from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
 
 _IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
-_STACKED = ("x", "cond", "gr", "gd", "mask", "sig", "target", "weights")
+_STACKED = ("x", "cond", "gr", "gd", "mask", "target")
 
 
 def _tensor(a: Any) -> Tensor:
@@ -56,51 +54,39 @@ def condition_vector() -> np.ndarray:
     return normalize_cond(cond_vector())
 
 
-def probe_weights(
-    pairs: list[SeriesPair], library: dict | None, n_probes: int
-) -> np.ndarray:
-    """Per-program probe weights for stage 1.
-
-    Uniform weights give the encoder the same input for every program.  Hybrid
-    pairs carry the segment composition, which maps to a sharp probe mixture.
-    """
-    uniform = np.full(n_probes, 1.0 / n_probes)
-    out = []
-    for p in pairs:
-        w = composition_target(p.shares, library) if (library and p.shares) else uniform
-        out.append(w)
-    return np.stack(out)
-
-
 def _series_sample(
     src: ProgressSeries,
     dst: ProgressSeries,
     cond: np.ndarray,
-    sig_stats=None,
-    *,
-    include_sig: bool = True,
 ) -> dict[str, Any]:
-    sample = {
+    return {
         "x": _tensor(model_input(src)),
         "cond": _tensor(cond),
         "gr": _tensor(dst.rates[_IDX]),
         "gd": _tensor(dst.durations),
         "mask": _tensor(pair_mask(dst)),
     }
-    if include_sig:
-        sig = signature(src)
-        if sig_stats is not None:
-            mean, std = sig_stats
-            sig = (sig - mean) / std
-        sample["sig"] = _tensor(sig)
-    return sample
+
+
+def composition_targets(
+    pairs: list[Pair] | list[SeriesPair],
+    library: dict | None,
+    n_probes: int,
+) -> np.ndarray:
+    """(N, L) probe distributions; uniform when a pair has no composition."""
+    uniform = np.full(n_probes, 1.0 / n_probes)
+    out = [
+        composition_target(p.shares, library) if (library and p.shares) else uniform
+        for p in pairs
+    ]
+    return np.stack(out)
 
 
 class PairDataset(Dataset):
-    """src/dst series -> tensor samples for the translator stages.
+    """src/dst series -> translation sample plus probe target.
 
-    Works for big ``Pair`` and hybrid ``SeriesPair``: both expose ``src``,
-    ``dst`` and ``shares`` is only read when ``library`` is given.
+    Works for big ``Pair`` and hybrid ``SeriesPair``: both expose ``src`` and
+    ``dst``; ``shares`` is only read when ``library`` is given.
     """
 
     def __init__(
@@ -108,15 +94,13 @@ class PairDataset(Dataset):
         pairs: list[Pair] | list[SeriesPair],
         cond: np.ndarray,
         probes: np.ndarray | None = None,
-        sig_stats: tuple[np.ndarray, np.ndarray] | None = None,
         library: dict | None = None,
     ):
         self.pairs = pairs
         self.cond = cond
-        self.sig_stats = sig_stats
         self.probes = _tensor(probes) if probes is not None else None
-        self.weights = (
-            probe_weights(pairs, library, probes.shape[0])
+        self.targets = (
+            composition_targets(pairs, library, probes.shape[0])
             if probes is not None
             else None
         )
@@ -126,72 +110,11 @@ class PairDataset(Dataset):
 
     def __getitem__(self, i: int) -> dict[str, Tensor]:
         pair = self.pairs[i]
-        sample = _series_sample(pair.src, pair.dst, self.cond, self.sig_stats)
+        sample = _series_sample(pair.src, pair.dst, self.cond)
         if self.probes is not None:
             sample["probes"] = self.probes
-        if self.weights is not None:
-            sample["weights"] = _tensor(self.weights[i])
+            sample["target"] = _tensor(self.targets[i])
         return sample
-
-
-class RankerDataset(Dataset):
-    """Signature -> probe distribution, supervised by hybrid composition."""
-
-    def __init__(
-        self,
-        pairs: list[SeriesPair],
-        sig_stats: tuple[np.ndarray, np.ndarray],
-        library: dict,
-    ):
-        mean, std = sig_stats
-        n_l = library["n"]
-        uniform = np.full(n_l, 1.0 / n_l)
-        self.sig = np.stack([(signature(p.src) - mean) / std for p in pairs]).astype(
-            np.float32
-        )
-        self.target = np.stack(
-            [
-                composition_target(p.shares, library) if p.shares else uniform
-                for p in pairs
-            ]
-        ).astype(np.float32)
-
-    def __len__(self) -> int:
-        return len(self.sig)
-
-    def __getitem__(self, i: int) -> dict[str, Tensor]:
-        return {
-            "sig": torch.from_numpy(self.sig[i]),
-            "target": torch.from_numpy(self.target[i]),
-        }
-
-
-class LegacyPairDataset(Dataset):
-    """Plan 2/3 demo: pair -> sample, optionally reversed, with micro series."""
-
-    def __init__(self, pairs: list[Pair], reverse: bool = False):
-        self.pairs = pairs
-        self.reverse = reverse
-
-    def __len__(self) -> int:
-        return len(self.pairs)
-
-    def __getitem__(self, i: int) -> dict[str, Tensor]:
-        p = self.pairs[i]
-        src, dst = (p.dst, p.src) if self.reverse else (p.src, p.dst)
-        cond = np.concatenate([p.cond[20:], p.cond[:20]]) if self.reverse else p.cond
-        micros = p.micros if not self.reverse else np.zeros((0, 7, 32))
-        sample = _series_sample(src, dst, cond, include_sig=False)
-        sample["micros"] = _tensor(micros)
-        return sample
-
-
-def _pad_micros(items: list[Tensor]) -> Tensor:
-    m_max = max([m.shape[0] for m in items] + [0])
-    out = torch.zeros((len(items), m_max, 7, 32))
-    for i, m in enumerate(items):
-        out[i, : m.shape[0]] = m
-    return out
 
 
 def collate(samples: list[dict[str, Tensor]]) -> dict[str, Tensor]:
@@ -199,8 +122,6 @@ def collate(samples: list[dict[str, Tensor]]) -> dict[str, Tensor]:
     batch = {
         k: torch.stack([s[k] for s in samples]) for k in _STACKED if k in samples[0]
     }
-    if "micros" in samples[0]:
-        batch["micros"] = _pad_micros([s["micros"] for s in samples])
     if "probes" in samples[0]:
         batch["probes"] = samples[0]["probes"]
     return batch

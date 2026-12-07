@@ -1,4 +1,4 @@
-"""Torch dataset adapters: sample schema, collate, shuffle, legacy path."""
+"""Torch dataset adapters: sample schema, targets, collate, seeded loader."""
 
 from __future__ import annotations
 
@@ -7,14 +7,12 @@ import torch
 
 from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
 from perf_pred.training.datasets import (
-    LegacyPairDataset,
     PairDataset,
-    RankerDataset,
     collate,
     condition_vector,
     full_batch,
     loader,
-    probe_weights,
+    normalize_cond,
 )
 
 
@@ -30,14 +28,12 @@ def _series(seed: int) -> ProgressSeries:
 
 
 def _pair(i: int) -> Pair:
-    src = _series(i)
     return Pair(
-        src=src,
+        src=_series(i),
         dst=_series(i + 100),
         cond=np.arange(40.0),
         benchmark=f"bench{i % 2}",
         size="ref" if i % 2 == 0 else "test",
-        micros=np.ones((2, 7, 32)),
     )
 
 
@@ -55,18 +51,8 @@ def _probes() -> np.ndarray:
     return np.random.default_rng(0).uniform(1, 5, (3, 7, 32))
 
 
-def test_pair_dataset_sample_keys_and_shapes():
-    ds = PairDataset([_pair(i) for i in range(4)], condition_vector(), probes=_probes())
-    s = ds[0]
-    assert set(s) == {"x", "cond", "gr", "gd", "mask", "sig", "probes", "weights"}
-    assert tuple(s["x"].shape) == (8, 32)
-    assert tuple(s["gr"].shape) == (6, 32)
-    assert tuple(s["probes"].shape) == (3, 7, 32)
-    assert s["weights"].sum().item() == 1.0
-
-
-def test_pair_dataset_attaches_composition_weights():
-    lib = {
+def _lib() -> dict:
+    return {
         "n": 3,
         "probes": [
             {"function": "chase"},
@@ -74,21 +60,40 @@ def test_pair_dataset_attaches_composition_weights():
             {"function": "tt_chained"},
         ],
     }
+
+
+def test_sample_schema_and_shapes():
+    ds = PairDataset([_pair(i) for i in range(4)], condition_vector(), probes=_probes())
+    s = ds[0]
+    assert set(s) == {"x", "cond", "gr", "gd", "mask", "target", "probes"}
+    assert tuple(s["x"].shape) == (8, 32)
+    assert tuple(s["gr"].shape) == (6, 32)
+    assert tuple(s["probes"].shape) == (3, 7, 32)
+    assert torch.isclose(s["target"].sum(), torch.tensor(1.0))
+
+
+def test_target_follows_composition_shares():
     ds = PairDataset(
         [_series_pair(0, {"chase": 1.0})],
         condition_vector(),
         probes=_probes(),
-        library=lib,
+        library=_lib(),
     )
-    w = ds[0]["weights"]
-    assert w.sum().item() == 1.0
-    assert w[0].item() == 1.0
+    assert torch.allclose(ds[0]["target"], torch.tensor([1.0, 0.0, 0.0]))
+
+
+def test_target_is_uniform_without_shares():
+    ds = PairDataset(
+        [_series_pair(0)], condition_vector(), probes=_probes(), library=_lib()
+    )
+    assert torch.allclose(ds[0]["target"], torch.full((3,), 1 / 3))
 
 
 def test_collate_keeps_one_probe_bank():
     ds = PairDataset([_pair(i) for i in range(4)], condition_vector(), probes=_probes())
     batch = collate([ds[i] for i in range(4)])
     assert tuple(batch["x"].shape) == (4, 8, 32)
+    assert tuple(batch["target"].shape) == (4, 3)
     assert tuple(batch["probes"].shape) == (3, 7, 32)
 
 
@@ -100,64 +105,13 @@ def test_loader_shuffle_is_seeded_and_complete():
     assert len(a) == 3
 
 
-def test_probe_weights_follow_composition():
-    lib = {
-        "n": 3,
-        "probes": [
-            {"function": "chase"},
-            {"function": "fma"},
-            {"function": "tt_chained"},
-        ],
-    }
-    pairs = [
-        _series_pair(0, {"chase": 1.0}),
-        _series_pair(1, {"fma": 1.0}),
-        _series_pair(2),
-    ]
-    w = probe_weights(pairs, lib, lib["n"])
-    assert np.allclose(w[0], [1.0, 0.0, 0.0])
-    assert np.allclose(w[1], [0.0, 1.0, 0.0])
-    assert np.allclose(w[2], np.full(3, 1 / 3))
-
-
-def test_ranker_dataset_targets_are_distributions():
-    lib = {
-        "n": 3,
-        "probes": [
-            {"function": "chase"},
-            {"function": "fma"},
-            {"function": "tt_chained"},
-        ],
-    }
-    pairs = [_series_pair(i, {"chase": 1.0}) for i in range(4)]
-    sig = [p.src.signature() for p in pairs]
-    mean, std = np.mean(sig, axis=0), np.std(sig, axis=0) + 1e-8
-    ds = RankerDataset(pairs, (mean, std), lib)
-    for i in range(len(ds)):
-        s = ds[i]
-        assert tuple(s["sig"].shape) == (16,)
-        assert torch.isclose(s["target"].sum(), torch.tensor(1.0))
-
-
-def test_legacy_reverse_swaps_cond_and_drops_micros():
-    p = _pair(0)
-    fwd = LegacyPairDataset([p], reverse=False)
-    rev = LegacyPairDataset([p], reverse=True)
-    f, r = fwd[0], rev[0]
-    assert torch.allclose(
-        r["x"], torch.as_tensor(p.dst.model_input(), dtype=torch.float32)
-    )
-    assert torch.allclose(
-        r["cond"],
-        torch.as_tensor(
-            np.concatenate([p.cond[20:], p.cond[:20]]), dtype=torch.float32
-        ),
-    )
-    assert tuple(r["micros"].shape) == (0, 7, 32)
-    assert tuple(f["micros"].shape) == (2, 7, 32)
-
-
 def test_full_batch_matches_collate():
     ds = PairDataset([_pair(i) for i in range(3)], condition_vector(), probes=_probes())
     batch = full_batch(ds)
     assert torch.equal(batch["x"], collate([ds[i] for i in range(3)])["x"])
+
+
+def test_normalize_cond_keeps_constant_pattern():
+    a = normalize_cond(np.array([1.0, 2.0, 4.0, 8.0]))
+    b = normalize_cond(np.array([1.0, 2.0, 4.0, 8.0]))
+    assert np.allclose(a, b) and np.abs(a).sum() > 0 and abs(a.mean()) < 1e-9
