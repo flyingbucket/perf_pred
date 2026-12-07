@@ -58,6 +58,17 @@ def wall_duration(df: pl.DataFrame) -> float:
     return (df["timestamp_mono_ns"].max() - df["timestamp_mono_ns"].min() + DT_NS) / 1e9
 
 
+def test_single_sample_channel_uses_seconds_not_nanoseconds():
+    """A lone sample has no dt; the fallback must be 0.1 s, not 1e8 s."""
+    df = synthetic_df(n=200).filter(
+        (pl.col("event") != "dtlb-load-misses:u")
+        | (pl.col("timestamp_mono_ns") == pl.col("timestamp_mono_ns").min())
+    )
+    ps = to_progress(df, CHANNELS, T)
+    assert np.isfinite(ps.durations).all()
+    assert ps.durations.max() < 10.0
+
+
 def test_count_conservation():
     df = synthetic_df()
     ps = to_progress(df, CHANNELS, T=T)

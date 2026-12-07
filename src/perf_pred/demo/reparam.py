@@ -27,7 +27,15 @@ class ProgressSeries:
 
 
 def _channel_points(df: pl.DataFrame, ev: str):
-    """Return (time points, cumulative counts, gap intervals, median dt)."""
+    """Return (normalized time, cumulative counts, gap intervals in that time,
+    median dt, wall span in seconds).
+
+    Each event group is a separate perf run, so its monotonic clock starts at a
+    different absolute time (groups are even run back to back). Absolute
+    timestamps therefore cannot be compared across groups. Normalize each run
+    to its own wall span, keeping 0 at the unobserved start (first sample minus
+    one interval) and 1 at the last sample.
+    """
     d = (
         df.with_columns(pl.col("event").map_elements(norm_event, return_dtype=pl.String).alias("ev"))
         .filter((pl.col("ev") == ev) & (pl.col("enabled_ns") > 0))
@@ -37,20 +45,23 @@ def _channel_points(df: pl.DataFrame, ev: str):
     en = d["enabled_ns"].to_numpy().astype(float) / 1e9
     v = d["value"].to_numpy()
     dt = np.diff(t)
-    dt0 = np.median(dt) if dt.size else 1e8
+    # t is already in seconds; a lone sample has no interval, so fall back to
+    # the 100 ms sampling period (1e8 ns), not 1e8 seconds.
+    dt0 = np.median(dt) if dt.size else 0.1
+    span = float(t[-1] - t[0]) + dt0 if t.size > 1 else float(dt0)
     dt_full = np.concatenate([[dt0], dt])
     with np.errstate(invalid="ignore", divide="ignore"):
         u = np.where(np.isnan(v.astype(float)), np.nan, v.astype(float) * dt_full / en)
     keep = ~np.isnan(u)
     tp, up = t[keep], u[keep]
     v_pts = np.concatenate([[0.0], np.cumsum(up)])
-    t_pts = np.concatenate([[t[0] - dt0], tp])
+    t_pts = np.concatenate([[0.0], (tp - t[0] + dt0) / span])
     gaps = []
     td = np.diff(tp)
     for i in np.where(td > 1.5 * dt0)[0]:
         # unobserved wall starts one median interval after the last kept point
-        gaps.append((tp[i] + dt0, tp[i + 1]))
-    return t_pts, v_pts, gaps, dt0
+        gaps.append(((tp[i] + dt0 - t[0] + dt0) / span, (tp[i + 1] - t[0] + dt0) / span))
+    return t_pts, v_pts, gaps, dt0 / span, span
 
 
 def _edge_times(t_pts: np.ndarray, v_pts: np.ndarray, edges: np.ndarray) -> np.ndarray:
@@ -75,23 +86,23 @@ def _edge_times(t_pts: np.ndarray, v_pts: np.ndarray, edges: np.ndarray) -> np.n
 
 def to_progress(df: pl.DataFrame, channels: list[str], T: int) -> ProgressSeries:
     pts = {c: _channel_points(df, c) for c in channels}
-    it, iv, _, _ = pts["instructions:u"]
+    it, iv, _, _, span_s = pts["instructions:u"]
     i_total = float(iv[-1])
     edges = np.arange(T + 1) / T * i_total
-    tk = _edge_times(it, iv, edges)
-    d = np.diff(tk)
+    tk = _edge_times(it, iv, edges)  # progress-fraction of the instructions run
+    d = np.diff(tk) * span_s  # wall seconds per progress bin
     rates = np.empty((len(channels), T))
     coverage = np.empty((len(channels), T))
     for ci, c in enumerate(channels):
-        tc, vc, gaps, _ = pts[c]
+        tc, vc, gaps, _, _ = pts[c]
         v_at = np.interp(tk, tc, vc)
         rates[ci] = (v_at[1:] - v_at[:-1]) / d
         overlap = np.zeros(T)
         for gs, ge in gaps:
-            overlap += np.clip(np.minimum(ge, tk[1:]) - np.maximum(gs, tk[:-1]), 0, None)
+            overlap += np.clip(np.minimum(ge, tk[1:]) - np.maximum(gs, tk[:-1]), 0, None) * span_s
         coverage[ci] = 1.0 - overlap / d
     meta = {
-        "wall_total": float(tk[-1] - tk[0]),
+        "wall_total": float(span_s),
         "T": T,
         "channels": list(channels),
         "machine": df["machine"][0] if "machine" in df.columns else None,

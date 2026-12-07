@@ -30,6 +30,11 @@ TARGET_CHANNELS = [
 ]
 
 MAX_NULL_FRAC = 0.05
+# A progress series needs wall time to bin. SPEC "test" workloads finish in
+# milliseconds and yield a handful of samples, so their per-bin durations carry
+# no signal. Require real runtime and enough samples for T=128 bins.
+MIN_RUN_SPAN_S = 5.0
+MIN_RUN_ROWS = 200
 _REPEAT_RE = re.compile(r"_r(\d+)$")
 _CLASS_RE = re.compile(r"_(rate_single|rate_multi|speed_single|speed_multi)_")
 
@@ -58,12 +63,18 @@ def select_run(run_ids: list[str]) -> str:
 
 
 def quality_gate(df: pl.DataFrame, channels: list[str]) -> bool:
-    """True iff the run has no multiplexing, enabled-zero row fraction
+    """True iff the run spans at least MIN_RUN_SPAN_S with MIN_RUN_ROWS samples,
+    has no multiplexing, enabled-zero row fraction
     <= MAX_NULL_FRAC, and every target channel it carries has null fraction
     <= MAX_NULL_FRAC. A run only
     carries its own event group's channels; full channel coverage across the
     chosen runs is enforced by build_manifest."""
     if df.height == 0:
+        return False
+    if df.height < MIN_RUN_ROWS:
+        return False
+    span_s = (df["timestamp_mono_ns"].max() - df["timestamp_mono_ns"].min()) / 1e9
+    if span_s < MIN_RUN_SPAN_S:
         return False
     if not (df["enabled_ns"] == df["running_ns"]).all():
         return False

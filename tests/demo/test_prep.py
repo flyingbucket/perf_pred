@@ -70,11 +70,18 @@ def test_quality_gate_tolerates_few_enabled_zero_rows():
     assert quality_gate(df, CHANNELS) is True
 
 
+def test_quality_gate_rejects_runs_too_short_for_progress_bins():
+    assert quality_gate(make_df(null_frac=0.0), CHANNELS) is True
+    # 140 rows over 1.9 s: below both MIN_RUN_ROWS and MIN_RUN_SPAN_S.
+    assert quality_gate(make_df(null_frac=0.0, n=20), CHANNELS) is False
+
+
 def test_manifest_keeps_pairs_with_irrelevant_groups():
     m = build_manifest(PROCESSED)
     kept = {(p["benchmark"], p["size"]) for p in m.pairs if not p["dropped_reason"]}
-    assert ("511.povray_r", "test") in kept
+    assert ("511.povray_r", "ref") in kept
     assert ("557.xz_r", "ref") in kept
+    assert ("511.povray_r", "test") not in kept
 
 
 def test_pop2_marked_speed_single():
@@ -83,12 +90,15 @@ def test_pop2_marked_speed_single():
     assert p["workload_class"] == "speed_single"
 
 
-def test_manifest_drops_known_bad_pairs():
+def test_manifest_drops_short_test_runs():
+    """SPEC "test" inputs finish in milliseconds; only long ones can be binned."""
     m = build_manifest(PROCESSED)
+    kept = {(p["benchmark"], p["size"]) for p in m.pairs if not p["dropped_reason"]}
     dropped = {(p["benchmark"], p["size"]) for p in m.pairs if p["dropped_reason"]}
-    assert dropped == {
-        ("500.perlbench_r", "test"),
-        ("520.omnetpp_r", "test"),
-        ("628.pop2_s", "test"),
-    }
-    assert len([p for p in m.pairs if not p["dropped_reason"]]) == 45
+    assert len(kept) == 26
+    assert {s for _, s in dropped} == {"test"}
+    # x264/cam4 test runs last 11-27 s and stay usable.
+    assert ("525.x264_r", "test") in kept
+    assert ("527.cam4_r", "test") in kept
+    for bad in ("500.perlbench_r", "502.gcc_r", "520.omnetpp_r", "628.pop2_s"):
+        assert (bad, "test") in dropped
