@@ -1,11 +1,13 @@
 """Transformer translator over progress bins with probe cross-attention.
 
-Each bin is one token.  A small convolutional stem extracts local shape
-features while the raw eight-channel bin vector is kept and concatenated, so
-the token carries both the original measurement and its neighbourhood.  Bin
-self-attention gives a global receptive field; probe cross-attention lets the
-translation loss decide which probe explains the source program.  There is no
-separate ranker: the attention weights are a reportable by-product of the
+A shared convolutional stem extracts local shape features.  A shared patch
+convolution turns groups of bins into tokens, and the token count is fixed by
+resizing, so the transformer body sees the same width for every input length.
+Each bin is decoded separately: it gathers its own token context, adds a
+within-patch relative-position feature plus the raw bin and stem features, and
+predicts rate/duration deltas at full resolution.  Probe cross-attention lets
+the translation loss decide which probe explains the source program.  There is
+no separate ranker: the attention weights are a reportable by-product of the
 translator.
 """
 
@@ -14,6 +16,7 @@ from __future__ import annotations
 import math
 
 import torch
+import torch.nn.functional as F
 from torch import nn
 
 from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
@@ -136,14 +139,15 @@ class ProgressTransformer(nn.Module):
     """Input (B, 8, T) -> rate/duration deltas plus probe attention.
 
     ``mode`` selects the probe path: ``off`` (none), ``uniform`` (fixed average
-    probe context), or ``attn`` (learned cross-attention).  The output heads
-    are zero-initialized, so a fresh model reproduces the source series.
+    probe context), or ``attn`` (learned cross-attention).  The output head is
+    zero-initialized, so a fresh model reproduces the source series.
     """
 
     def __init__(
         self,
         cond_dim: int = 40,
-        T: int = 128,
+        tokens: int = 256,
+        patch: int = 4,
         d_model: int = 64,
         n_heads: int = 4,
         n_layers: int = 2,
@@ -159,26 +163,27 @@ class ProgressTransformer(nn.Module):
             nn.Conv1d(stem_channels, stem_channels, 5, padding=4, dilation=2),
             nn.GELU(),
         )
-        self.token_proj = nn.Linear(8 + stem_channels, d_model)
-        self.pos = nn.Parameter(torch.randn(1, T, d_model) * 0.02)
+        self.patch = patch
+        self.tokens = tokens
+        self.patch_conv = nn.Conv1d(
+            stem_channels, d_model, kernel_size=patch, stride=patch
+        )
+        self.pos = nn.Parameter(torch.randn(1, tokens, d_model) * 0.02)
         self.cond_proj = nn.Linear(cond_dim, d_model)
         self.probe_enc = ProbeEncoder(hidden=probe_hidden, d_model=d_model)
         self.blocks = nn.ModuleList(
             Block(d_model, n_heads, dropout) for _ in range(n_layers)
         )
         self.norm = nn.LayerNorm(d_model)
-        self.rate_head = nn.Linear(d_model, len(TARGET_CHANNELS))
-        self.dur_head = nn.Linear(d_model, 1)
-        self.bypass_rate = nn.Conv1d(stem_channels, len(TARGET_CHANNELS), 1)
-        self.bypass_dur = nn.Conv1d(stem_channels, 1, 1)
-        for head in (
-            self.rate_head,
-            self.dur_head,
-            self.bypass_rate,
-            self.bypass_dur,
-        ):
-            nn.init.zeros_(head.weight)
-            nn.init.zeros_(head.bias)
+        self.rel_dim = 8
+        self.rel = nn.Sequential(
+            nn.Linear(1, self.rel_dim),
+            nn.GELU(),
+            nn.Linear(self.rel_dim, self.rel_dim),
+        )
+        self.out = nn.Linear(d_model + self.rel_dim + 8 + stem_channels, 7)
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
         self.window = window
         self.drop = nn.Dropout(dropout)
 
@@ -204,8 +209,13 @@ class ProgressTransformer(nn.Module):
         x = torch.nan_to_num(x)
         local = self.stem(x)
         raw = x.transpose(1, 2)
-        tokens = self.token_proj(torch.cat([raw, local.transpose(1, 2)], dim=-1))
-        tokens = tokens + self.pos[:, : tokens.shape[1]]
+        tokens = self.patch_conv(local)
+        if tokens.shape[-1] != self.tokens:
+            tokens = F.interpolate(
+                tokens, size=self.tokens, mode="linear", align_corners=False
+            )
+        tokens = tokens.transpose(1, 2)
+        tokens = tokens + self.pos
         tokens = tokens + self.cond_proj(cond).unsqueeze(1)
         tokens = self.drop(tokens)
         probes = None if mode == "off" else probe_series
@@ -221,8 +231,12 @@ class ProgressTransformer(nn.Module):
                 maps.append(attn)
         tokens = self.norm(tokens)
         weights = torch.stack(maps).mean(dim=0) if maps else None
-        return (
-            self.rate_head(tokens).transpose(1, 2) + self.bypass_rate(local),
-            self.dur_head(tokens).squeeze(-1) + self.bypass_dur(local).squeeze(1),
-            weights,
-        )
+
+        t = x.shape[-1]
+        idx = (torch.arange(t, device=x.device) * self.tokens) // t
+        u = ((torch.arange(t, device=x.device) + 0.5) * self.tokens / t - idx).float()
+        ctx = tokens[:, idx]
+        rel = self.rel(u.unsqueeze(-1)).unsqueeze(0).expand(ctx.shape[0], -1, -1)
+        z = torch.cat([ctx, rel, raw, local.transpose(1, 2)], dim=-1)
+        out = self.out(z)
+        return out[..., : len(TARGET_CHANNELS)].transpose(1, 2), out[..., -1], weights

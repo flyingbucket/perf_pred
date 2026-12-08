@@ -57,7 +57,7 @@ def test_forward_with_probes_shapes():
     probes = torch.rand(2, 3, 7, 32)
     r, d, attn = m(torch.randn(2, 8, 128), torch.randn(2, 40), probes)
     assert r.shape == (2, 6, 128) and d.shape == (2, 128)
-    assert attn.shape == (2, 128, 3)
+    assert attn.shape == (2, 256, 3)
 
 
 def test_loss_penalizes_magnitude_with_identical_shape():
