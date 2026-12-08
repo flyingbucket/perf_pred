@@ -30,6 +30,7 @@ from perf_pred.data.channels import CHANNELS
 from perf_pred.data.layout import DEFAULT_LAYOUT
 from perf_pred.data.npz_io import write_progress
 from perf_pred.data.progress import progress_from_parquet
+from perf_pred.data.schemas import ProgressSeries
 
 _CFG_RE = re.compile(r"^(?P<family>.+)_cfg(?P<idx>\d+)_r(?:_(?P<size>[a-z]+))?$")
 
@@ -61,10 +62,11 @@ def _knobs_from_raw(raw_dir: Path, machine: str, bench: str, config: str) -> dic
     return {}
 
 
-def _write_npz(out_dir: Path, name: str, ps32, ps128, meta: dict) -> None:
-    """Store the 32-bin series for the micro encoder and the 128-bin series for
-    translation pairs (plan 2 keeps the progress axis at T=128)."""
-    write_progress(out_dir / f"{name}.npz", ps32, ps128, meta)
+def _write_npz(
+    out_dir: Path, name: str, series: dict[int, ProgressSeries], meta: dict
+) -> None:
+    """Store one progress series per requested bin width."""
+    write_progress(out_dir / f"{name}.npz", series, meta)
 
 
 def build_micro_npz(
@@ -72,7 +74,7 @@ def build_micro_npz(
     report_path: Path,
     out_dir: Path,
     machine: str = "magi_desktop",
-    T_m: int = 32,
+    bins: tuple[int, ...] = (32, 128),
     raw_dir: Path | None = None,
 ) -> dict:
     """Pure-axis grid -> npz/<machine>/<family>_cfgNNN.npz."""
@@ -87,16 +89,14 @@ def build_micro_npz(
         m = _CFG_RE.match(bench)
         assert m is not None
         df = pl.read_parquet(f)
-        ps = progress_from_parquet(df, CHANNELS, T_m)
-        ps128 = progress_from_parquet(df, CHANNELS, 128)
+        series = {t: progress_from_parquet(df, CHANNELS, t) for t in bins}
         rec = by_idx.get(idx, {})
         if raw_dir is not None and not rec.get("knobs"):
             rec = {**_knobs_from_raw(raw_dir, machine, bench, "micro_o2_native"), **rec}
         _write_npz(
             target,
             f"{m.group('family')}_cfg{idx:03d}",
-            ps,
-            ps128,
+            series,
             {
                 "family": m.group("family"),
                 "idx": idx,
@@ -128,7 +128,7 @@ def build_hybrid_npz(
     composition_dir: Path,
     out_dir: Path,
     machine: str = "magi_desktop",
-    T_m: int = 32,
+    bins: tuple[int, ...] = (32, 128),
 ) -> dict:
     """Hybrid runs -> npz/<machine>/hybrid_cfgNNN.npz including composition."""
     target = out_dir / machine
@@ -137,8 +137,7 @@ def build_hybrid_npz(
     missing = []
     for bench, idx, f in _iter_cfg_files(processed_dir / machine, hybrid=True):
         df = pl.read_parquet(f)
-        ps = progress_from_parquet(df, CHANNELS, T_m)
-        ps128 = progress_from_parquet(df, CHANNELS, 128)
+        series = {t: progress_from_parquet(df, CHANNELS, t) for t in bins}
         comp_path = composition_dir / machine / f"hybrid_cfg{idx:03d}_r.json"
         comp = json.loads(comp_path.read_text()) if comp_path.exists() else None
         if comp is None:
@@ -146,8 +145,7 @@ def build_hybrid_npz(
         _write_npz(
             target,
             f"hybrid_cfg{idx:03d}",
-            ps,
-            ps128,
+            series,
             {
                 "family": "hybrid",
                 "idx": idx,
@@ -196,18 +194,19 @@ def main() -> None:
     )
     ap.add_argument("--raw-root", type=Path, default=DEFAULT_LAYOUT.raw)
     ap.add_argument("--machine", type=str, default="magi_desktop")
-    ap.add_argument("--T", type=int, default=32)
+    ap.add_argument("--bins", type=str, default="32,128")
     args = ap.parse_args()
+    bins = tuple(int(x) for x in args.bins.split(","))
     if args.command == "pure":
         report = args.report.with_name(
             args.report.name.replace("magi_desktop", args.machine)
         )
         res = build_micro_npz(
-            args.processed, report, args.out, args.machine, args.T, args.raw_root
+            args.processed, report, args.out, args.machine, bins, args.raw_root
         )
     elif args.command == "hybrid":
         res = build_hybrid_npz(
-            args.processed, args.composition_dir, args.out, args.machine, args.T
+            args.processed, args.composition_dir, args.out, args.machine, bins
         )
     else:
         res = extract_compositions(args.raw_root, args.composition_dir, args.machine)

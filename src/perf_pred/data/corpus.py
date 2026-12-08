@@ -31,12 +31,12 @@ def load_series(path: Path, T: int = 32) -> tuple[ProgressSeries, dict]:
 
 
 def load_corpus(
-    npz_root: Path, machine: str, hybrid: bool
+    npz_root: Path, machine: str, hybrid: bool, T: int = 128
 ) -> dict[str, tuple[ProgressSeries, dict]]:
     out = {}
     pattern = "hybrid_cfg*.npz" if hybrid else "*_cfg*.npz"
     for f in sorted((npz_root / machine).glob(pattern)):
-        out[f.stem] = read_progress(f, T=128)
+        out[f.stem] = read_progress(f, T=T)
     return out
 
 
@@ -45,9 +45,10 @@ def load_pairs_corpus(
     hybrid: bool,
     src_machine: str = SRC_MACHINE,
     dst_machine: str = DST_MACHINE,
+    T: int = 128,
 ) -> list[SeriesPair]:
-    src = load_corpus(npz_root, src_machine, hybrid)
-    dst = load_corpus(npz_root, dst_machine, hybrid)
+    src = load_corpus(npz_root, src_machine, hybrid, T=T)
+    dst = load_corpus(npz_root, dst_machine, hybrid, T=T)
     pairs = []
     for bench in sorted(set(src) & set(dst)):
         s, sm = src[bench]
@@ -73,6 +74,6 @@ def load_probe_bank(
         if not path.exists():
             missing.append(probe["name"])
             continue
-        ps, _ = read_progress(path)
+        ps, _ = read_progress(path, T=T_m)
         bank[i] = np.log1p(ps.rates)
     return ProbeBank(bank, missing)
