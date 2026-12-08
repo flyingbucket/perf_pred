@@ -209,7 +209,10 @@ class ProgressTransformer(nn.Module):
         x = torch.nan_to_num(x)
         local = self.stem(x)
         raw = x.transpose(1, 2)
-        tokens = self.patch_conv(local)
+        patched = local
+        if patched.shape[-1] < self.patch:
+            patched = F.pad(patched, (0, self.patch - patched.shape[-1]))
+        tokens = self.patch_conv(patched)
         if tokens.shape[-1] != self.tokens:
             tokens = F.interpolate(
                 tokens, size=self.tokens, mode="linear", align_corners=False

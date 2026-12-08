@@ -44,6 +44,16 @@ def test_one_model_accepts_different_bin_counts():
         assert attn.shape == (2, 32, 4)
 
 
+def test_width_below_patch_does_not_crash():
+    m = ProgressTransformer(tokens=8, patch=4)
+    m.eval()
+    for t in (1, 2, 3):
+        x, cond, _ = _batch(t=t)
+        with torch.no_grad():
+            dr, dd, _ = m(x, cond, mode="off")
+        assert dr.shape == (2, 6, t) and dd.shape == (2, t)
+
+
 def test_relative_position_distinguishes_bins_inside_one_patch():
     m = ProgressTransformer(tokens=32, patch=4)
     u = torch.tensor([[0.1], [0.9], [0.1]])
