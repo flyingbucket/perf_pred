@@ -2,7 +2,7 @@
 
 One TOML per run, hand-written for tuning. Reserved keys:
 
-- `model`: model directory under `experiments/`, e.g. `cnn-film`
+- `model`: model directory under `experiments/`, e.g. `transformer`
 - `slug`: short hypothesis label, lowercase and hyphenated
 - `description`: free text
 
@@ -11,10 +11,10 @@ Every other key maps to a field of `RunCfg` in
 
 ```bash
 # see where a config will write without running it
-uv run python -m perf_pred.config path --config configs/cnn-film/end2end.toml
+uv run python -m perf_pred.config path --config configs/transformer/end2end.toml
 
 # train
-uv run python -m perf_pred.training.train --config configs/cnn-film/end2end.toml
+uv run python -m perf_pred.training.train --config configs/transformer/end2end.toml
 ```
 
 The run writes `experiments/<model>/<stamp>-<slug>/`:

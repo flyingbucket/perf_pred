@@ -1,0 +1,34 @@
+# End-to-end probe-attention transformer: hybrid and big in one loop.
+# Run: uv run python -m perf_pred.training.train --config configs/transformer/end2end.toml
+model = "transformer"
+slug = "end2end"
+description = "single-loop transformer over progress bins with probe cross-attention"
+
+# Stage 1: hybrid pretraining.  Stage 2: 4-fold benchmark cross-validation.
+epochs = 150
+stage2_epochs = 150
+stage2_lr = 1e-4
+folds = 4
+batch_size = 8
+lr = 3e-4
+weight_decay = 1e-2
+lam = 0.1
+seed = 42
+T = 128
+
+d_model = 48
+n_heads = 4
+n_layers = 1
+dropout = 0.05
+warmup_epochs = 2
+# 0 = global bin self-attention; the conv bypass supplies local detail.
+window = 0
+stem_channels = 32
+probe_hidden = 24
+
+npz = "data/demo/micro_npz"
+processed = "data/processed"
+library = "data/demo/probe_library.json"
+noise_benchmarks = ["505.mcf_r"]
+
+modes = ["scratch", "uniform", "attn"]

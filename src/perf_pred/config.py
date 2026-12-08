@@ -11,11 +11,11 @@ Hyperparameters are hand-written in ``configs/<model>/<slug>.toml``.  Only
 ``model``, ``slug`` and ``description`` are reserved keys; every other
 top-level key maps to a field of the run's config dataclass::
 
-    model = "cnn-film"
+    model = "transformer"
     slug = "end2end"
-    description = "single-loop ranker + FiLM-CNN"
+    description = "single-loop probe-attention transformer"
     epochs = 150
-    modes = ["scratch", "uniform", "ranker"]
+    modes = ["scratch", "uniform", "attn"]
 
 The ``git`` block in ``run.json`` is never written by hand: it is detected
 from the working tree at run start, so a checkpoint always has a code
