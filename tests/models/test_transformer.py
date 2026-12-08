@@ -222,7 +222,9 @@ def test_local_window_ignores_bins_outside_the_window():
     _live(m)
     center = 16
     x_far = x.clone()
-    x_far[:, :, 0] += 5.0
+    # Bin 8 reaches the stem features around bin 16 only through attention:
+    # it lands in token 2, while bin 16 decodes from token 4.
+    x_far[:, :, 8] += 5.0
     dr_a, _, _ = m(x, cond, mode="off")
     dr_b, _, _ = m(x_far, cond, mode="off")
     assert torch.allclose(dr_a[:, :, center], dr_b[:, :, center], atol=1e-6)
@@ -234,7 +236,7 @@ def test_global_attention_sees_the_far_bin():
     _live(m)
     center = 16
     x_far = x.clone()
-    x_far[:, :, 0] += 5.0
+    x_far[:, :, 8] += 5.0
     dr_a, _, _ = m(x, cond, mode="off")
     dr_b, _, _ = m(x_far, cond, mode="off")
     assert not torch.allclose(dr_a[:, :, center], dr_b[:, :, center], atol=1e-6)
