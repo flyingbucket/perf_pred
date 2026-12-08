@@ -40,13 +40,13 @@ def _series_pair(i: int, t: int = 32) -> SeriesPair:
     )
 
 
-def _pair(i: int, t: int = 32) -> Pair:
+def _pair(i: int, size: str = "ref", t: int = 32) -> Pair:
     return Pair(
         src=_series(i, t),
         dst=_series(i + 100, t),
         cond=np.zeros(40),
-        benchmark=f"bench{i // 2}",
-        size="ref" if i % 2 == 0 else "test",
+        benchmark=f"bench{i // 3}",
+        size=size,
     )
 
 
@@ -63,9 +63,15 @@ def _library() -> dict:
 
 
 def _data() -> dict:
+    big = []
+    for b in range(4):
+        base = b * 3
+        big.append(_pair(base, "ref"))
+        big.append(_pair(base + 1, "test"))
+        big.append(_pair(base + 2, "train"))
     return {
         "hybrid": [_series_pair(i) for i in range(12)],
-        "big": [_pair(i) for i in range(8)],
+        "big": big,
         "probes": np.random.default_rng(0).uniform(1, 5, (4, 7, 32)),
         "library": _library(),
         "probe_missing": [],
@@ -226,6 +232,20 @@ def test_pretrain_stage_mixes_hybrid_and_train_size(tmp_path):
     assert mixed["stage"] == 1
     assert mixed["hybrid_steps"] > 0
     assert mixed["big_steps"] > 0
+
+
+def test_fold_pretraining_excludes_held_out_benchmark(tmp_path):
+    run(tiny_cfg(tmp_path), data=_data())
+    for fold in _report(tmp_path)["folds"]["attn"]:
+        held = set(fold["test_benchmarks"])
+        assert not held & set(fold["pretrain_benchmarks"])
+        assert set(fold["pretrain_sizes"]) == {"train", "test"}
+        assert fold["n_pretrain"] == 4
+
+
+def test_ref_cannot_be_a_pretrain_size():
+    with pytest.raises(SystemExit, match="train/test"):
+        _validate_stages(tiny_cfg(Path("/tmp"), pretrain_sizes=("ref",)))
 
 
 def test_report_records_stage_and_bin_config(tmp_path):

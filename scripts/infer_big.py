@@ -3,7 +3,7 @@
 
 Policy ``fold`` (default) is honest cross-validation: each big program is
 scored with the fold checkpoint that held its benchmark out.  Policy
-``stage1`` scores every program with the hybrid-pretrained model.
+``stage0`` scores every program with the hybrid-pretrained model.
 
 Example::
 
@@ -158,7 +158,11 @@ def infer(run_dir: Path, out_dir: Path, source: str, modes: list[str]) -> dict:
     models = {}
 
     def checkpoint(mode: str, fold: int) -> Path:
-        name = f"end2end_{mode}.pt" if source == "stage1" else f"fold{fold}_{mode}.pt"
+        name = (
+            f"end2end_{mode}.pt"
+            if source in ("stage0", "stage1")
+            else f"fold{fold}_{mode}.pt"
+        )
         return run_dir / "checkpoints" / name
 
     def model_for(mode: str, fold: int):
@@ -221,7 +225,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=None)
-    ap.add_argument("--source", choices=("fold", "stage1"), default="fold")
+    ap.add_argument(
+        "--source", choices=("fold", "stage0", "stage1"), default="fold"
+    )
     ap.add_argument("--modes", default="scratch,uniform,attn")
     args = ap.parse_args()
 

@@ -157,7 +157,7 @@ def build_manifest(
             chosen, failed = {}, [f"too few rows for {size} bins"]
         else:
             chosen, failed = _select_good_runs(df)
-        rid = next(iter(chosen.values()), df["run_id"][0])
+        rid = next(iter(chosen.values()), df["run_id"][0] if df.height else "")
         per_machine[(machine, benchmark, size)] = {
             "run_ids": chosen,
             "failed_groups": failed,

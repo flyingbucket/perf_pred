@@ -1,13 +1,14 @@
 """Transformer translator over progress bins with probe cross-attention.
 
 A shared convolutional stem extracts local shape features.  A shared patch
-convolution turns groups of bins into tokens, and the token count is fixed by
-resizing, so the transformer body sees the same width for every input length.
-Each bin is decoded separately: it gathers its own token context, adds a
-within-patch relative-position feature plus the raw bin and stem features, and
-predicts rate/duration deltas at full resolution.  Probe cross-attention lets
-the translation loss decide which probe explains the source program.  There is
-no separate ranker: the attention weights are a reportable by-product of the
+convolution turns groups of bins into tokens.  The token count is capped at
+``tokens`` by resizing only when the series has more patches than that, so short
+series are never upsampled and keep one token per patch.  Each bin is decoded
+separately: it gathers its own token context, adds a within-token
+relative-position feature plus the raw bin and stem features, and predicts
+rate/duration deltas at full resolution.  Probe cross-attention lets the
+translation loss decide which probe explains the source program.  There is no
+separate ranker: the attention weights are a reportable by-product of the
 translator.
 """
 
@@ -135,6 +136,21 @@ class Block(nn.Module):
         return x + self.drop(self.ff(self.ln_ff(x))), attn
 
 
+def bin_layout(
+    t: int, tokens: int, device: torch.device | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Map each of ``t`` bins to a token index and a fractional position in it.
+
+    ``tokens`` is the actual token count after the patch convolution, so the
+    fractional position stays distinct whenever a token spans more than one
+    bin and stays inside ``[0, 1)`` per token.
+    """
+    bins = torch.arange(t, device=device)
+    idx = (bins * tokens) // t
+    u = ((bins + 0.5) * tokens / t - idx).float()
+    return idx, u
+
+
 class ProgressTransformer(nn.Module):
     """Input (B, 8, T) -> rate/duration deltas plus probe attention.
 
@@ -213,12 +229,13 @@ class ProgressTransformer(nn.Module):
         if patched.shape[-1] < self.patch:
             patched = F.pad(patched, (0, self.patch - patched.shape[-1]))
         tokens = self.patch_conv(patched)
-        if tokens.shape[-1] != self.tokens:
+        n_tok = min(self.tokens, tokens.shape[-1])
+        if tokens.shape[-1] != n_tok:
             tokens = F.interpolate(
-                tokens, size=self.tokens, mode="linear", align_corners=False
+                tokens, size=n_tok, mode="linear", align_corners=False
             )
         tokens = tokens.transpose(1, 2)
-        tokens = tokens + self.pos
+        tokens = tokens + self.pos[:, :n_tok]
         tokens = tokens + self.cond_proj(cond).unsqueeze(1)
         tokens = self.drop(tokens)
         probes = None if mode == "off" else probe_series
@@ -236,8 +253,7 @@ class ProgressTransformer(nn.Module):
         weights = torch.stack(maps).mean(dim=0) if maps else None
 
         t = x.shape[-1]
-        idx = (torch.arange(t, device=x.device) * self.tokens) // t
-        u = ((torch.arange(t, device=x.device) + 0.5) * self.tokens / t - idx).float()
+        idx, u = bin_layout(t, n_tok, x.device)
         ctx = tokens[:, idx]
         rel = self.rel(u.unsqueeze(-1)).unsqueeze(0).expand(ctx.shape[0], -1, -1)
         z = torch.cat([ctx, rel, raw, local.transpose(1, 2)], dim=-1)

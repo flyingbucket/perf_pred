@@ -5,8 +5,10 @@ checkpoints, tb/ and report.md.  This module is the only training entry.  The
 translator's probe cross-attention is trained by the translation loss alone;
 there is no separate ranker and no auxiliary objective.
 
-Stage 1 pretrains on hybrid pairs.  Stage 2 runs benchmark-level k-fold
-cross-validation on the big programs, fine-tuning one copy per fold.
+Stage 0 pretrains on hybrid pairs once per mode.  Every fold then runs the
+configured pretraining stages on hybrid plus non-held-out ``train``/``test``
+pairs, and a final ref-only stage inside benchmark-level k-fold
+cross-validation.
 """
 
 from __future__ import annotations
@@ -337,6 +339,11 @@ def _validate_stages(cfg: RunCfg) -> None:
     missing = {"ref", "hybrid", "probe", *cfg.pretrain_sizes} - set(cfg.bins)
     if missing:
         raise SystemExit(f"bins missing required categories: {sorted(missing)}")
+    bad = set(cfg.pretrain_sizes) - {"train", "test"}
+    if bad:
+        raise SystemExit(
+            f"pretrain_sizes may only name train/test, got {sorted(bad)}"
+        )
 
 
 def _fit_stage(
@@ -362,6 +369,10 @@ def _fit_stage(
     hybrid_steps = int(hybrid_frac * steps + 0.5) if hybrid_ds is not None else 0
     if big_ds is None or hybrid_frac >= 1.0:
         hybrid_steps = steps if hybrid_ds is not None else 0
+    if hybrid_steps and (hybrid_ds is None or not len(hybrid_ds)):
+        raise SystemExit(f"{tag}: no hybrid pairs for a hybrid step")
+    if steps > hybrid_steps and (big_ds is None or not len(big_ds)):
+        raise SystemExit(f"{tag}: no big pairs for a big step")
     h_val_b = (
         full_batch(h_val_ds)
         if h_val_ds is not None and len(h_val_ds)
@@ -594,7 +605,23 @@ def _weighted_mean(rows: list[dict], key: str) -> float:
     return sum(r["metrics"][key] * r["n_test"] for r in rows) / total
 
 
+def _pretrain_subset(
+    use: list[Pair], sizes: list[str], held: set[str]
+) -> list[Pair]:
+    """Pairs a fold may pretrain on: right size, benchmark not held out."""
+    return [p for p in use if p.size in sizes and p.benchmark not in held]
+
+
+def _pretrain_provenance(pairs: list[Pair]) -> dict:
+    return {
+        "n_pretrain": len(pairs),
+        "pretrain_sizes": sorted({p.size for p in pairs}),
+        "pretrain_benchmarks": sorted({p.benchmark for p in pairs}),
+    }
+
+
 def run(cfg: RunCfg, data: dict | None = None) -> Report:
+    _validate_stages(cfg)
     stamp = cfg.stamp or default_stamp()
     run_id = f"{stamp}-{cfg.slug}"
     run_dir = run_path(cfg.run_root, cfg.model, cfg.slug, stamp)
@@ -603,7 +630,6 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
     run_meta = write_run_meta(run_dir, cfg, cfg.config_file)
     writer = SummaryWriter(log_dir=str(run_dir / "tb"))
 
-    _validate_stages(cfg)
     split = _splits(cfg, data if data is not None else _load_data(cfg))
     cond = condition_vector()
     probes = split["probes"]
@@ -627,6 +653,8 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
         fold_rows, acc = [], []
         for fold_index, (fold_train_ref, fold_test_ref) in enumerate(folds):
             fold_acc = []
+            held = {p.benchmark for p in fold_test_ref}
+            fold_pre = _pretrain_subset(use, pretrain_sizes, held)
             for p in fold_test_ref:
                 pair = Pair(
                     src=p.src,
@@ -647,6 +675,7 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
                     "n_test": len(fold_test_ref),
                     "test_sizes": sorted({p.size for p in fold_test_ref}),
                     "test_benchmarks": sorted({p.benchmark for p in fold_test_ref}),
+                    **_pretrain_provenance(fold_pre),
                     "metrics": {
                         k: float(np.mean([m[k] for m in fold_acc])) for k in fold_acc[0]
                     },
@@ -706,11 +735,7 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
         for fold_index, (fold_train_ref, fold_test_ref) in enumerate(folds):
             model = copy.deepcopy(base_model)
             held = {p.benchmark for p in fold_test_ref}
-            fold_pre = [
-                p
-                for p in use
-                if p.size in pretrain_sizes and p.benchmark not in held
-            ]
+            fold_pre = _pretrain_subset(use, pretrain_sizes, held)
             history = []
             for s in range(1, len(cfg.stage_epochs) - 1):
                 ds = PairDataset(fold_pre, cond, probes=probes) if fold_pre else None
@@ -755,6 +780,7 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
                     "n_test": len(fold_test_ref),
                     "test_sizes": sorted({p.size for p in fold_test_ref}),
                     "test_benchmarks": sorted({p.benchmark for p in fold_test_ref}),
+                    **_pretrain_provenance(fold_pre),
                     "metrics": _mode_metrics(
                         model, variant.probes, batch, fold_test_ref
                     ),
@@ -807,8 +833,9 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
         "direction": f"{SRC_MACHINE} -> {DST_MACHINE}",
         "counts": {
             "hybrid": len(split["hybrid"]),
-            "big": len(use),
+            "big": len(split["big"]),
             "ref": len(ref),
+            "pretrain_pairs": len(use) - len(ref),
             "sizes": dict(counts),
             "pretrain_sizes": pretrain_sizes,
             "skipped_pretrain_sizes": skipped,
@@ -988,7 +1015,12 @@ def main() -> None:
     ap.add_argument("--slug", type=str, default=None)
     ap.add_argument("--stamp", type=str, default=None)
     ap.add_argument("--run-root", type=Path, default=None)
-    ap.add_argument("--epochs", type=int, default=None)
+    ap.add_argument(
+        "--epochs",
+        type=int,
+        default=None,
+        help="override every stage with this epoch count",
+    )
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--modes", type=str, default=None)
     args = ap.parse_args()

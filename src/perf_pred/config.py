@@ -8,13 +8,16 @@ One run is one directory::
         checkpoints/  tb/  report.json  report.md
 
 Hyperparameters are hand-written in ``configs/<model>/<slug>.toml``.  Only
-``model``, ``slug`` and ``description`` are reserved keys; every other
-top-level key maps to a field of the run's config dataclass::
+``model``, ``slug`` and ``description`` are reserved top-level keys; every key
+under ``[params]`` maps to a field of the run's config dataclass::
 
     model = "transformer"
     slug = "end2end"
-    description = "single-loop probe-attention transformer"
-    epochs = 150
+    description = "staged patch-token transformer"
+
+    [params]
+    stage_epochs = [30, 60, 90, 150]
+    stage_hybrid_frac = [1.0, 0.6, 0.3, 0.0]
     modes = ["scratch", "uniform", "attn"]
 
 The ``git`` block in ``run.json`` is never written by hand: it is detected

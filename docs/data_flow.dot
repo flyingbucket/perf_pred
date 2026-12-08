@@ -77,7 +77,7 @@ digraph data_flow {
   micro_pq -> micro_adapter;
   raw      -> micro_adapter [label="extract_compositions"];
   micro_adapter -> comp_json [label="copy base JSON", style=dashed];
-  micro_adapter -> progress [label="calls x2 (T=32,128)", style=dashed];
+  micro_adapter -> progress [label="calls per --bins", style=dashed];
   progress -> npz_io   [label="write_progress"];
   npz_io   -> npz [label="write", style=dashed];
   npz      -> corpus   [label="read_progress"];

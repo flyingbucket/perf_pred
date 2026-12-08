@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
-from perf_pred.models.transformer import ProgressTransformer, reconstruct
+from perf_pred.models.transformer import ProgressTransformer, bin_layout, reconstruct
 
 
 def _batch(b: int = 2, t: int = 32, l: int = 4):
@@ -15,6 +15,10 @@ def _batch(b: int = 2, t: int = 32, l: int = 4):
     cond = torch.randn(b, 40)
     probes = torch.rand(b, l, 7, 16)
     return x, cond, probes
+
+
+def _n_tok(t: int, tokens: int, patch: int) -> int:
+    return min(tokens, max(1, t // patch))
 
 
 def _live(m: ProgressTransformer) -> None:
@@ -29,7 +33,7 @@ def test_output_shapes_and_finite():
     m = ProgressTransformer(tokens=32, patch=4)
     dr, dd, attn = m(x, cond, probes, mode="attn")
     assert dr.shape == (2, 6, 64) and dd.shape == (2, 64)
-    assert attn.shape == (2, 32, 4)
+    assert attn.shape == (2, _n_tok(64, 32, 4), 4)
     assert torch.isfinite(dr).all() and torch.isfinite(dd).all()
 
 
@@ -41,7 +45,7 @@ def test_one_model_accepts_different_bin_counts():
         with torch.no_grad():
             dr, dd, attn = m(x, cond, probes, mode="attn")
         assert dr.shape == (2, 6, t) and dd.shape == (2, t)
-        assert attn.shape == (2, 32, 4)
+        assert attn.shape == (2, _n_tok(t, 32, 4), 4)
 
 
 def test_width_below_patch_does_not_crash():
@@ -60,6 +64,12 @@ def test_relative_position_distinguishes_bins_inside_one_patch():
     rel = m.rel(u)
     assert torch.allclose(rel[0], rel[2])
     assert not torch.allclose(rel[0], rel[1])
+
+
+def test_relative_position_is_not_constant_at_default_bins():
+    for t in (128, 256, 1024):
+        _, u = bin_layout(t, min(256, t // 4))
+        assert u.unique().numel() > 1, t
 
 
 def test_heads_zero_initialized_at_construction():
@@ -98,7 +108,8 @@ def test_attention_is_a_distribution_over_probes():
     m = ProgressTransformer(tokens=32, patch=4)
     _live(m)
     _, _, attn = m(x, cond, probes, mode="attn")
-    assert torch.allclose(attn.sum(-1), torch.ones(2, 32), atol=1e-5)
+    n = _n_tok(64, 32, 4)
+    assert torch.allclose(attn.sum(-1), torch.ones(2, n), atol=1e-5)
     assert (attn >= 0).all()
 
 
@@ -121,8 +132,9 @@ def test_probe_mask_sets_attention_mass_to_zero():
     mask = torch.zeros(2, 4, dtype=torch.bool)
     mask[:, 1] = True
     _, _, attn = m(x, cond, probes, mode="attn", probe_mask=mask)
-    assert torch.allclose(attn[..., 1], torch.zeros(2, 32), atol=1e-6)
-    assert torch.allclose(attn.sum(-1), torch.ones(2, 32), atol=1e-5)
+    n = _n_tok(64, 32, 4)
+    assert torch.allclose(attn[..., 1], torch.zeros(2, n), atol=1e-6)
+    assert torch.allclose(attn.sum(-1), torch.ones(2, n), atol=1e-5)
 
 
 def test_masking_every_probe_is_rejected():
@@ -206,7 +218,7 @@ def test_output_head_can_move_the_prediction_alone():
 
 def test_local_window_ignores_bins_outside_the_window():
     x, cond, _ = _batch(t=32)
-    m = ProgressTransformer(tokens=8, patch=4, n_layers=1, window=5)
+    m = ProgressTransformer(tokens=8, patch=4, n_layers=1, window=1)
     _live(m)
     center = 16
     x_far = x.clone()
