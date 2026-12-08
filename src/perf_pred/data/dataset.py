@@ -40,8 +40,10 @@ def pair_mask(ps: ProgressSeries) -> np.ndarray:
 def pairs_from_manifest(
     manifest: Manifest,
     processed_dir: Path,
-    T: int,
+    T: int = 128,
     layout: DataLayout = DEFAULT_LAYOUT,
+    *,
+    bins: dict[str, int] | None = None,
 ) -> list[Pair]:
     """Build big-program ``Pair`` objects from a manifest and processed tree."""
     pairs = []
@@ -49,6 +51,7 @@ def pairs_from_manifest(
     for p in manifest.pairs:
         if p["dropped_reason"]:
             continue
+        width = T if bins is None else bins[p["size"]]
         # primary direction: magi_tp -> magi_desktop (plan 3)
         src_df = pl.read_parquet(
             processed_dir / "magi_tp" / f"{p['benchmark']}_{p['size']}.parquet"
@@ -59,12 +62,12 @@ def pairs_from_manifest(
         src = progress_from_parquet(
             src_df.filter(pl.col("run_id").is_in(list(p["dst_run_ids"].values()))),
             CHANNELS,
-            T,
+            width,
         )
         dst = progress_from_parquet(
             dst_df.filter(pl.col("run_id").is_in(list(p["src_run_ids"].values()))),
             CHANNELS,
-            T,
+            width,
         )
         pairs.append(
             Pair(

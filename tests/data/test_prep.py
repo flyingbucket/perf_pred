@@ -79,6 +79,24 @@ def test_quality_gate_rejects_runs_too_short_for_progress_bins():
     assert quality_gate(make_df(null_frac=0.0, n=20), CHANNELS) is False
 
 
+def test_quality_gate_scales_min_rows_with_bins():
+    df = make_df(null_frac=0.0, n=200)  # 20 s, 1400 rows across 7 channels
+    assert quality_gate(df, CHANNELS, min_rows=2048) is False
+    assert quality_gate(df, CHANNELS, min_rows=1024) is True
+
+
+def test_manifest_reads_train_and_drops_sparse_train_runs():
+    bins = {"ref": 1024, "train": 1024}
+    m = build_manifest(
+        PROCESSED, sizes=("ref", "train"), bins=bins, min_rows_per_bin=2.0
+    )
+    kept = {(p["benchmark"], p["size"]) for p in m.pairs if not p["dropped_reason"]}
+    assert ("557.xz_r", "ref") in kept
+    assert ("548.exchange2_r", "train") in kept
+    assert ("511.povray_r", "train") not in kept
+    assert {s for _, s in kept} == {"ref", "train"}
+
+
 def test_manifest_keeps_pairs_with_irrelevant_groups():
     m = build_manifest(PROCESSED)
     kept = {(p["benchmark"], p["size"]) for p in m.pairs if not p["dropped_reason"]}

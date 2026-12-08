@@ -10,6 +10,7 @@ runs failing the quality gate are dropped whole, never imputed.
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -39,8 +40,10 @@ def select_run(run_ids: list[str]) -> str:
     return min(run_ids, key=idx)
 
 
-def quality_gate(df: pl.DataFrame, channels: list[str]) -> bool:
-    """True iff the run spans at least MIN_RUN_SPAN_S with MIN_RUN_ROWS samples,
+def quality_gate(
+    df: pl.DataFrame, channels: list[str], min_rows: int = MIN_RUN_ROWS
+) -> bool:
+    """True iff the run spans at least MIN_RUN_SPAN_S with ``min_rows`` samples,
     has no multiplexing, enabled-zero row fraction
     <= MAX_NULL_FRAC, and every target channel it carries has null fraction
     <= MAX_NULL_FRAC. A run only
@@ -48,7 +51,7 @@ def quality_gate(df: pl.DataFrame, channels: list[str]) -> bool:
     chosen runs is enforced by build_manifest."""
     if df.height == 0:
         return False
-    if df.height < MIN_RUN_ROWS:
+    if df.height < min_rows:
         return False
     span_s = (df["timestamp_mono_ns"].max() - df["timestamp_mono_ns"].min()) / 1e9
     if span_s < MIN_RUN_SPAN_S:
@@ -81,7 +84,9 @@ def _workload_class(run_id: str) -> str:
     return m.group(1) if m else "unknown"
 
 
-def _select_good_runs(df: pl.DataFrame) -> tuple[dict[str, str], list[str]]:
+def _select_good_runs(
+    df: pl.DataFrame, min_rows: int = MIN_RUN_ROWS
+) -> tuple[dict[str, str], list[str]]:
     """Per event group pick the lowest-index run passing the quality gate."""
     chosen: dict[str, str] = {}
     failed: list[str] = []
@@ -99,7 +104,9 @@ def _select_good_runs(df: pl.DataFrame) -> tuple[dict[str, str], list[str]]:
         )
         pick = None
         for rid in ids:
-            if quality_gate(gd.filter(pl.col("run_id") == rid), CHANNELS):
+            if quality_gate(
+                gd.filter(pl.col("run_id") == rid), CHANNELS, min_rows=min_rows
+            ):
                 pick = rid
                 break
         if pick is None:
@@ -119,14 +126,26 @@ def _select_good_runs(df: pl.DataFrame) -> tuple[dict[str, str], list[str]]:
 
 
 def build_manifest(
-    processed_dir: Path, sizes: tuple[str, ...] | None = ("ref", "test")
+    processed_dir: Path,
+    sizes: tuple[str, ...] | None = ("ref", "test"),
+    *,
+    bins: dict[str, int] | None = None,
+    min_rows_per_bin: float = 2.0,
 ) -> Manifest:
     """One pair per (benchmark, size); drop pairs whose either machine has no
     quality-passing run for some event group.
 
     The processed tree also holds micro/hybrid corpora (size ``micro``).
-    ``sizes`` keeps big-program pairing separate from those corpora.
+    ``sizes`` keeps big-program pairing separate from those corpora.  When
+    ``bins`` is given, a run must carry ``min_rows_per_bin`` rows per progress
+    bin for its size.
     """
+
+    def min_rows(size: str) -> int:
+        if bins is None or size not in bins:
+            return MIN_RUN_ROWS
+        return max(MIN_RUN_ROWS, math.ceil(min_rows_per_bin * bins[size]))
+
     per_machine: dict[tuple[str, str, str], dict] = {}
     for f in sorted(processed_dir.glob("*/*.parquet")):
         machine = f.parent.name
@@ -134,7 +153,10 @@ def build_manifest(
         if sizes is not None and size not in sizes:
             continue
         df = pl.read_parquet(f)
-        chosen, failed = _select_good_runs(df)
+        if df.height < min_rows(size):
+            chosen, failed = {}, [f"too few rows for {size} bins"]
+        else:
+            chosen, failed = _select_good_runs(df)
         rid = next(iter(chosen.values()), df["run_id"][0])
         per_machine[(machine, benchmark, size)] = {
             "run_ids": chosen,

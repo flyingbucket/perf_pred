@@ -12,6 +12,7 @@ from perf_pred.data.dataset import (
 )
 from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS, build_manifest
 from perf_pred.data.reparam import ProgressSeries
+from perf_pred.data.schemas import Manifest
 
 PROCESSED = Path("data/processed")
 
@@ -87,6 +88,18 @@ def test_load_pairs_direction_tp_to_desktop():
     assert p.src.meta["machine"] == "magi_tp"
     assert p.dst.meta["machine"] == "magi_desktop"
     assert np.allclose(p.cond[:20], vector(Path("data/machines/magi_tp/static.toml")))
+
+
+def test_pairs_use_per_size_bins():
+    bins = {"ref": 64, "test": 32, "train": 48}
+    m = build_manifest(
+        PROCESSED, sizes=("ref", "test"), bins=bins, min_rows_per_bin=0.0
+    )
+    ref = [p for p in m.pairs if p["size"] == "ref" and not p["dropped_reason"]][0]
+    one = Manifest(pairs=[ref])
+    p = load_pairs(one, PROCESSED, bins=bins)[0]
+    assert model_input(p.src).shape == (8, 64)
+    assert model_input(p.dst).shape == (8, 64)
 
 
 def test_pair_mask_targets_six_channels_and_holes():
