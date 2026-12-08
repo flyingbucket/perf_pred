@@ -1,0 +1,228 @@
+"""Transformer translator over progress bins with probe cross-attention.
+
+Each bin is one token.  A small convolutional stem extracts local shape
+features while the raw eight-channel bin vector is kept and concatenated, so
+the token carries both the original measurement and its neighbourhood.  Bin
+self-attention gives a global receptive field; probe cross-attention lets the
+translation loss decide which probe explains the source program.  There is no
+separate ranker: the attention weights are a reportable by-product of the
+translator.
+"""
+
+from __future__ import annotations
+
+import math
+
+import torch
+from torch import nn
+
+from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
+
+_TARGET_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
+_DUR_ROW = len(CHANNELS)
+
+
+def reconstruct(x: torch.Tensor, delta_rates: torch.Tensor, delta_dur: torch.Tensor):
+    """Source log1p rates (TARGET order) + delta, source log duration + delta."""
+    return x[:, _TARGET_IDX, :] + delta_rates, x[:, _DUR_ROW, :] + delta_dur
+
+
+class ProbeEncoder(nn.Module):
+    """(B, L, 7, T_m) probe series -> (B, L, d_model) probe tokens."""
+
+    def __init__(self, channels: int = 7, hidden: int = 32, d_model: int = 64):
+        super().__init__()
+        self.c1 = nn.Conv1d(channels, hidden, 3, padding=1)
+        self.c2 = nn.Conv1d(hidden, hidden, 3, padding=1)
+        self.proj = nn.Linear(hidden, d_model)
+
+    def forward(self, probes: torch.Tensor) -> torch.Tensor:
+        b, l, c, t = probes.shape
+        z = probes.reshape(b * l, c, t)
+        z = torch.relu(self.c1(z))
+        z = torch.relu(self.c2(z)).mean(dim=-1)
+        return self.proj(z).reshape(b, l, -1)
+
+
+class CrossAttention(nn.Module):
+    """Bin tokens query a set of probe tokens.
+
+    ``uniform=True`` keeps the same projections but replaces the softmax
+    weights with ``1 / L``, which isolates probe selection from the rest of
+    the probe path.  ``mask`` (B, L) marks probes to drop from the softmax.
+    """
+
+    def __init__(self, d_model: int, n_heads: int, dropout: float):
+        super().__init__()
+        if d_model % n_heads:
+            raise ValueError("d_model must be divisible by n_heads")
+        self.n_heads = n_heads
+        self.head_dim = d_model // n_heads
+        self.q = nn.Linear(d_model, d_model)
+        self.k = nn.Linear(d_model, d_model)
+        self.v = nn.Linear(d_model, d_model)
+        self.out = nn.Linear(d_model, d_model)
+        self.attn_drop = nn.Dropout(dropout)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        probes: torch.Tensor,
+        mask: torch.Tensor | None = None,
+        uniform: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        b, t, d = x.shape
+        l = probes.shape[1]
+        q = self.q(x).view(b, t, self.n_heads, self.head_dim).transpose(1, 2)
+        k = self.k(probes).view(b, l, self.n_heads, self.head_dim).transpose(1, 2)
+        v = self.v(probes).view(b, l, self.n_heads, self.head_dim).transpose(1, 2)
+        if uniform:
+            ctx = v.mean(dim=2, keepdim=True).expand(-1, -1, t, -1)
+            attn = None
+        else:
+            if mask is not None and bool(mask.all(dim=-1).any()):
+                raise ValueError("every probe is masked for at least one sample")
+            logits = q @ k.transpose(-1, -2) / math.sqrt(self.head_dim)
+            if mask is not None:
+                logits = logits.masked_fill(mask[:, None, None, :], float("-inf"))
+            attn = torch.softmax(logits, dim=-1)
+            attn = self.attn_drop(attn)
+            ctx = attn @ v
+        ctx = ctx.transpose(1, 2).reshape(b, t, d)
+        weights = None if attn is None else attn.mean(dim=1)
+        return self.out(ctx), weights
+
+
+class Block(nn.Module):
+    """Pre-LN self-attention, probe cross-attention, feed-forward."""
+
+    def __init__(self, d_model: int, n_heads: int, dropout: float):
+        super().__init__()
+        self.ln_self = nn.LayerNorm(d_model)
+        self.self_attn = nn.MultiheadAttention(
+            d_model, n_heads, dropout=dropout, batch_first=True
+        )
+        self.ln_cross = nn.LayerNorm(d_model)
+        self.cross = CrossAttention(d_model, n_heads, dropout)
+        self.ln_ff = nn.LayerNorm(d_model)
+        self.ff = nn.Sequential(
+            nn.Linear(d_model, 4 * d_model),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(4 * d_model, d_model),
+        )
+        self.drop = nn.Dropout(dropout)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        probes: torch.Tensor | None,
+        mask: torch.Tensor | None = None,
+        uniform: bool = False,
+        attn_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        h = self.ln_self(x)
+        x = x + self.drop(
+            self.self_attn(h, h, h, attn_mask=attn_mask, need_weights=False)[0]
+        )
+        attn = None
+        if probes is not None:
+            ctx, attn = self.cross(self.ln_cross(x), probes, mask, uniform)
+            x = x + self.drop(ctx)
+        return x + self.drop(self.ff(self.ln_ff(x))), attn
+
+
+class ProgressTransformer(nn.Module):
+    """Input (B, 8, T) -> rate/duration deltas plus probe attention.
+
+    ``mode`` selects the probe path: ``off`` (none), ``uniform`` (fixed average
+    probe context), or ``attn`` (learned cross-attention).  The output heads
+    are zero-initialized, so a fresh model reproduces the source series.
+    """
+
+    def __init__(
+        self,
+        cond_dim: int = 40,
+        T: int = 128,
+        d_model: int = 64,
+        n_heads: int = 4,
+        n_layers: int = 2,
+        dropout: float = 0.1,
+        stem_channels: int = 32,
+        probe_hidden: int = 24,
+        window: int = 31,
+    ):
+        super().__init__()
+        self.stem = nn.Sequential(
+            nn.Conv1d(8, stem_channels, 5, padding=2),
+            nn.GELU(),
+            nn.Conv1d(stem_channels, stem_channels, 5, padding=4, dilation=2),
+            nn.GELU(),
+        )
+        self.token_proj = nn.Linear(8 + stem_channels, d_model)
+        self.pos = nn.Parameter(torch.randn(1, T, d_model) * 0.02)
+        self.cond_proj = nn.Linear(cond_dim, d_model)
+        self.probe_enc = ProbeEncoder(hidden=probe_hidden, d_model=d_model)
+        self.blocks = nn.ModuleList(
+            Block(d_model, n_heads, dropout) for _ in range(n_layers)
+        )
+        self.norm = nn.LayerNorm(d_model)
+        self.rate_head = nn.Linear(d_model, len(TARGET_CHANNELS))
+        self.dur_head = nn.Linear(d_model, 1)
+        self.bypass_rate = nn.Conv1d(stem_channels, len(TARGET_CHANNELS), 1)
+        self.bypass_dur = nn.Conv1d(stem_channels, 1, 1)
+        for head in (
+            self.rate_head,
+            self.dur_head,
+            self.bypass_rate,
+            self.bypass_dur,
+        ):
+            nn.init.zeros_(head.weight)
+            nn.init.zeros_(head.bias)
+        self.window = window
+        self.drop = nn.Dropout(dropout)
+
+    def _attention_mask(self, t: int, device: torch.device, dtype: torch.dtype):
+        if self.window <= 0 or self.window >= t:
+            return None
+        idx = torch.arange(t, device=device)
+        radius = self.window // 2
+        allowed = (idx[:, None] - idx[None, :]).abs() <= radius
+        mask = torch.zeros(t, t, device=device, dtype=dtype)
+        return mask.masked_fill(~allowed, float("-inf"))
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        cond: torch.Tensor,
+        probe_series: torch.Tensor | None = None,
+        mode: str = "attn",
+        probe_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        if mode not in ("off", "uniform", "attn"):
+            raise ValueError(f"unknown mode: {mode}")
+        x = torch.nan_to_num(x)
+        local = self.stem(x)
+        raw = x.transpose(1, 2)
+        tokens = self.token_proj(torch.cat([raw, local.transpose(1, 2)], dim=-1))
+        tokens = tokens + self.pos[:, : tokens.shape[1]]
+        tokens = tokens + self.cond_proj(cond).unsqueeze(1)
+        tokens = self.drop(tokens)
+        probes = None if mode == "off" else probe_series
+        if probes is not None:
+            probes = self.probe_enc(torch.nan_to_num(probes))
+        attn_mask = self._attention_mask(tokens.shape[1], x.device, tokens.dtype)
+        maps = []
+        for block in self.blocks:
+            tokens, attn = block(
+                tokens, probes, probe_mask, mode == "uniform", attn_mask
+            )
+            if attn is not None:
+                maps.append(attn)
+        tokens = self.norm(tokens)
+        weights = torch.stack(maps).mean(dim=0) if maps else None
+        return (
+            self.rate_head(tokens).transpose(1, 2) + self.bypass_rate(local),
+            self.dur_head(tokens).squeeze(-1) + self.bypass_dur(local).squeeze(1),
+            weights,
+        )
