@@ -889,6 +889,10 @@ def _markdown(r: dict) -> str:
             f"pretrain sizes {r['counts']['pretrain_sizes']} "
             f"(skipped {r['counts']['skipped_pretrain_sizes']})"
         ),
+        (
+            "final ref stage: stage "
+            f"{len(r['counts']['stage_epochs']) - 1} per fold"
+        ),
         f"held-out benchmarks (every fold pooled): {r['big_test_benchmarks']}",
         "",
         "## Stage 0: hybrid pretraining",

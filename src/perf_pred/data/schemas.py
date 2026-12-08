@@ -66,7 +66,9 @@ class ProgressSeries:
         i_total    scalar  total per-copy instructions (progress-axis length)
         meta       dict    adapter metadata (knobs, composition, machine, ...)
 
-    ``T`` is 32 for micro/probe series and 128 for translation/signature series.
+    ``T`` is configurable.  npz keys are ``rates`` for 32 bins and
+    ``rates{T}`` for any other width; probe series and translation series may
+    use different widths.
     """
 
     rates: FloatArray

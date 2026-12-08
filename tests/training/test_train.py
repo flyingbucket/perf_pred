@@ -228,6 +228,17 @@ def test_pretrain_stage_mixes_hybrid_and_train_size(tmp_path):
     assert mixed["big_steps"] > 0
 
 
+def test_report_records_stage_and_bin_config(tmp_path):
+    rep = run(tiny_cfg(tmp_path), data=_data())
+    report = _report(tmp_path)
+    assert report["counts"]["bins"]["ref"] == 32
+    assert report["counts"]["stage_epochs"] == [1, 1, 1]
+    assert report["counts"]["stage_hybrid_frac"] == [1.0, 0.5, 0.0]
+    md = Path(rep.path).read_text()
+    assert "Stage 0" in md
+    assert "stage 2" in md.lower() or "final ref" in md.lower()
+
+
 def test_small_pretrain_size_is_skipped(tmp_path):
     run(
         tiny_cfg(tmp_path, pretrain_sizes=("test",), min_pairs_per_size=99),

@@ -71,7 +71,8 @@ def _load_cfg(run_dir: Path) -> RunCfg:
 def _load_model(cfg: RunCfg, path: Path) -> ProgressTransformer:
     model = ProgressTransformer(
         cond_dim=40,
-        T=cfg.T,
+        tokens=cfg.tokens,
+        patch=cfg.patch,
         d_model=cfg.d_model,
         n_heads=cfg.n_heads,
         n_layers=cfg.n_layers,
@@ -167,7 +168,7 @@ def infer(run_dir: Path, out_dir: Path, source: str, modes: list[str]) -> dict:
         return models[key]
 
     rows = []
-    for pair in sorted(split["big"], key=lambda p: (p.benchmark, p.size)):
+    for pair in sorted(split["ref"], key=lambda p: (p.benchmark, p.size)):
         fold = fold_of.get(pair.benchmark, -1)
         if source == "fold" and fold < 0:
             raise SystemExit(f"no fold for benchmark {pair.benchmark!r}")
