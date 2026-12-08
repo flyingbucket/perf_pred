@@ -40,12 +40,12 @@ def test_config_splits_meta_and_params(tmp_path):
     path = tmp_path / "run.toml"
     path.write_text(
         'model = "cnn-film"\nslug = "x-1"\ndescription = "d"\n'
-        'epochs = 2\nmodes = ["scratch"]\nprocessed = "data/x"\n'
+        'stage_epochs = [2, 1]\nmodes = ["scratch"]\nprocessed = "data/x"\n'
     )
     meta, params = load_run_config(path)
     assert meta == {"model": "cnn-film", "slug": "x-1", "description": "d"}
     cfg = build_cfg(RunCfg, params)
-    assert cfg.epochs == 2
+    assert cfg.stage_epochs == (2, 1)
     assert cfg.modes == ("scratch",)
     assert cfg.processed == Path("data/x")
 

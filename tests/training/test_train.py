@@ -10,7 +10,13 @@ import pytest
 
 from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
 from perf_pred.models.transformer import ProgressTransformer
-from perf_pred.training.train import RunCfg, _make_optimizer, _warmup_scale, run
+from perf_pred.training.train import (
+    RunCfg,
+    _make_optimizer,
+    _validate_stages,
+    _warmup_scale,
+    run,
+)
 
 
 def _series(seed: int, t: int = 32) -> ProgressSeries:
@@ -71,12 +77,15 @@ def tiny_cfg(tmp_path: Path, **kw) -> RunCfg:
         "model": "transformer",
         "slug": "tiny",
         "stamp": "20260101T000000Z",
-        "epochs": 2,
-        "stage2_epochs": 1,
+        "stage_epochs": (1, 1, 1),
+        "stage_hybrid_frac": (1.0, 0.5, 0.0),
         "folds": 2,
         "batch_size": 4,
         "warmup_epochs": 0,
-        "T": 32,
+        "bins": {"hybrid": 32, "train": 32, "ref": 32, "test": 32, "probe": 32},
+        "tokens": 8,
+        "patch": 4,
+        "min_pairs_per_size": 1,
         "d_model": 16,
         "n_heads": 2,
         "n_layers": 1,
@@ -100,7 +109,7 @@ def test_report_sections_and_cv_metrics(tmp_path):
     assert hist[0]["hybrid_steps"] > 0
     report = _report(tmp_path)
     assert len(report["folds"]["attn"]) == 2
-    assert all(f["history"][0]["big_steps"] > 0 for f in report["folds"]["attn"])
+    assert all(f["history"][-1]["big_steps"] > 0 for f in report["folds"]["attn"])
     md = Path(rep.path).read_text()
     for key in ["identity", "affine", "scratch", "uniform", "attn", "probe drop"]:
         assert key in md
@@ -131,11 +140,12 @@ def test_prints_epoch_progress(tmp_path, capsys):
     run(tiny_cfg(tmp_path), data=_data())
     text = "".join(capsys.readouterr())
     assert "=== mode attn (3/3) ===" in text
-    assert "[attn] stage1 start 8 hybrid" in text
-    assert "[attn] stage1 e000/2" in text
+    assert "[attn] stage0 start 8 hybrid" in text
+    assert "[attn] stage0 e000/1" in text
     assert "h_val" in text
-    assert "[attn] fold0 e000/1" in text
-    assert "[attn] stage1 done:" in text
+    assert "[attn] fold0/stage1 e000/1" in text
+    assert "[attn] fold0/stage2 e000/1" in text
+    assert "[attn] stage0 done:" in text
 
 
 def test_cv_folds_hold_out_each_benchmark_once(tmp_path):
@@ -149,7 +159,11 @@ def test_cv_folds_hold_out_each_benchmark_once(tmp_path):
 def test_probe_encoder_and_position_embedding_have_no_weight_decay(tmp_path):
     cfg = tiny_cfg(tmp_path)
     model = ProgressTransformer(
-        T=cfg.T, d_model=cfg.d_model, n_heads=cfg.n_heads, n_layers=cfg.n_layers
+        tokens=cfg.tokens,
+        patch=cfg.patch,
+        d_model=cfg.d_model,
+        n_heads=cfg.n_heads,
+        n_layers=cfg.n_layers,
     )
     opt, _ = _make_optimizer(model, cfg)
     decay = {id(p): g["weight_decay"] for g in opt.param_groups for p in g["params"]}
@@ -159,7 +173,7 @@ def test_probe_encoder_and_position_embedding_have_no_weight_decay(tmp_path):
         for p in block.cross.parameters():
             assert decay[id(p)] == 0.0
     assert decay[id(model.pos)] == 0.0
-    assert decay[id(model.rate_head.weight)] == cfg.weight_decay
+    assert decay[id(model.out.weight)] == cfg.weight_decay
 
 
 def test_warmup_scales_the_learning_rate():
@@ -169,8 +183,10 @@ def test_warmup_scales_the_learning_rate():
     assert _warmup_scale(0, 0) == 1.0
 
 
-def test_stage1_history_records_the_warmup_learning_rate(tmp_path):
-    rep = run(tiny_cfg(tmp_path, warmup_epochs=2), data=_data())
+def test_stage0_history_records_the_warmup_learning_rate(tmp_path):
+    rep = run(
+        tiny_cfg(tmp_path, warmup_epochs=2, stage_epochs=(2, 1, 1)), data=_data()
+    )
     lrs = [h["lr"] for h in rep.history["attn"]]
     assert lrs[0] == pytest.approx(1.5e-4)
     assert lrs[1] == pytest.approx(3e-4)
@@ -186,3 +202,35 @@ def test_report_has_one_table_per_fold_and_average(tmp_path):
     for name in ("scratch", "uniform", "attn"):
         assert f"| {name} |" in fold
     assert "benchmarks:" in fold
+
+
+def test_stage_arrays_must_match_and_end_on_ref():
+    with pytest.raises(SystemExit, match="last"):
+        _validate_stages(
+            tiny_cfg(Path("/tmp"), stage_hybrid_frac=(1.0, 0.5, 0.2))
+        )
+
+
+def test_only_ref_is_used_for_final_fit_and_evaluation(tmp_path):
+    run(tiny_cfg(tmp_path), data=_data())
+    for fold in _report(tmp_path)["folds"]["attn"]:
+        assert set(fold["test_sizes"]) == {"ref"}
+        assert fold["history"][-1]["stage"] == 2
+        assert fold["history"][-1]["hybrid_steps"] == 0
+        assert fold["history"][-1]["big_steps"] > 0
+
+
+def test_pretrain_stage_mixes_hybrid_and_train_size(tmp_path):
+    run(tiny_cfg(tmp_path), data=_data())
+    mixed = _report(tmp_path)["folds"]["attn"][0]["history"][0]
+    assert mixed["stage"] == 1
+    assert mixed["hybrid_steps"] > 0
+    assert mixed["big_steps"] > 0
+
+
+def test_small_pretrain_size_is_skipped(tmp_path):
+    run(
+        tiny_cfg(tmp_path, pretrain_sizes=("test",), min_pairs_per_size=99),
+        data=_data(),
+    )
+    assert "test" in _report(tmp_path)["counts"]["skipped_pretrain_sizes"]

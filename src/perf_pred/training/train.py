@@ -14,8 +14,10 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -66,16 +68,29 @@ class RunCfg:
     stamp: str | None = None
     config_file: Path | None = None
     run_root: Path = Path("experiments")
-    epochs: int = 150
+    stage_epochs: tuple[int, ...] = (30, 60, 90, 150)
+    stage_hybrid_frac: tuple[float, ...] = (1.0, 0.6, 0.3, 0.0)
     batch_size: int = 8
     lr: float = 3e-4
     weight_decay: float = 1e-2
     lam: float = 0.1
-    stage2_epochs: int = 150
     stage2_lr: float = 1e-4
     folds: int = 4
     seed: int = 42
-    T: int = 128
+    bins: dict[str, int] = field(
+        default_factory=lambda: {
+            "hybrid": 1024,
+            "train": 1024,
+            "ref": 1024,
+            "test": 1024,
+            "probe": 64,
+        }
+    )
+    tokens: int = 256
+    patch: int = 4
+    min_rows_per_bin: float = 2.0
+    pretrain_sizes: tuple[str, ...] = ("train", "test")
+    min_pairs_per_size: int = 6
     d_model: int = 48
     n_heads: int = 4
     n_layers: int = 1
@@ -145,16 +160,20 @@ def _load_data(cfg: RunCfg) -> dict:
         if cfg.library.exists()
         else build_library(cfg.library)
     )
-    probes, missing = load_probe_bank(cfg.npz, library, DST_MACHINE)
-    hybrid = load_pairs_corpus(cfg.npz, hybrid=True)
+    probes, missing = load_probe_bank(
+        cfg.npz, library, DST_MACHINE, T_m=cfg.bins["probe"]
+    )
+    hybrid = load_pairs_corpus(cfg.npz, hybrid=True, T=cfg.bins["hybrid"])
     if not hybrid:
         raise SystemExit("no hybrid pairs; run the hybrid adapter for both machines")
     _check_plans(hybrid)
-    big = [
-        p
-        for p in load_pairs(build_manifest(cfg.processed), cfg.processed, cfg.T)
-        if p.benchmark
-    ]
+    manifest = build_manifest(
+        cfg.processed,
+        sizes=("ref", "train", "test"),
+        bins=cfg.bins,
+        min_rows_per_bin=cfg.min_rows_per_bin,
+    )
+    big = [p for p in load_pairs(manifest, cfg.processed, bins=cfg.bins) if p.benchmark]
     return {
         "hybrid": hybrid,
         "big": big,
@@ -174,7 +193,14 @@ def _splits(cfg: RunCfg, data: dict) -> dict:
             f"hybrid split is empty (train/val/test = "
             f"{[len(h_train), len(h_val), len(h_test)]}); need more pairs"
         )
-    return {**data, "h_train": h_train, "h_val": h_val, "h_test": h_test}
+    ref = [p for p in data["big"] if p.size == "ref"]
+    return {
+        **data,
+        "ref": ref,
+        "h_train": h_train,
+        "h_val": h_val,
+        "h_test": h_test,
+    }
 
 
 def _cv_folds(pairs: list[Pair], folds: int, seed: int):
@@ -275,7 +301,8 @@ def _attention(model, batch, probe_mask=None):
 def _new_model(cfg: RunCfg) -> ProgressTransformer:
     return ProgressTransformer(
         cond_dim=40,
-        T=cfg.T,
+        tokens=cfg.tokens,
+        patch=cfg.patch,
         d_model=cfg.d_model,
         n_heads=cfg.n_heads,
         n_layers=cfg.n_layers,
@@ -286,134 +313,168 @@ def _new_model(cfg: RunCfg) -> ProgressTransformer:
     )
 
 
-def _train_stage1(cfg: RunCfg, variant, split: dict, writer: SummaryWriter) -> dict:
-    """Pretrain on hybrid pairs for a fixed number of epochs."""
-    torch.manual_seed(cfg.seed)
-    probes = torch.as_tensor(split["probes"], dtype=torch.float32)
-    cond = condition_vector()
-    library = split["library"]
-    model = _new_model(cfg)
-    opt, params = _make_optimizer(model, cfg)
-    h_tr = PairDataset(split["h_train"], cond, probes=probes, library=library)
-    h_va_b = full_batch(PairDataset(split["h_val"], cond, probes=probes))
+def _cycle(loader_):
+    """Repeat a loader forever without materializing another epoch."""
+    while True:
+        for batch in loader_:
+            yield batch
+
+
+def _validate_stages(cfg: RunCfg) -> None:
+    n = len(cfg.stage_epochs)
+    if n < 2:
+        raise SystemExit("stage_epochs needs at least 2 stages (pretrain + ref)")
+    if len(cfg.stage_hybrid_frac) != n:
+        raise SystemExit("stage_epochs and stage_hybrid_frac must have equal length")
+    if cfg.stage_hybrid_frac[0] != 1.0:
+        raise SystemExit("stage 0 must be hybrid-only (stage_hybrid_frac[0] = 1.0)")
+    if cfg.stage_hybrid_frac[-1] != 0.0:
+        raise SystemExit("last stage must be ref-only (stage_hybrid_frac[-1] = 0.0)")
+    if any(f < 0.0 or f > 1.0 for f in cfg.stage_hybrid_frac):
+        raise SystemExit("stage_hybrid_frac values must be in [0, 1]")
+    if cfg.stage_epochs[-1] < 1:
+        raise SystemExit("last stage needs at least one epoch")
+    missing = {"ref", "hybrid", "probe", *cfg.pretrain_sizes} - set(cfg.bins)
+    if missing:
+        raise SystemExit(f"bins missing required categories: {sorted(missing)}")
+
+
+def _fit_stage(
+    cfg: RunCfg,
+    model,
+    variant,
+    hybrid_ds: PairDataset | None,
+    big_ds: PairDataset | None,
+    epochs: int,
+    hybrid_frac: float,
+    lr: float,
+    writer: SummaryWriter,
+    tag: str,
+    stage: int = 0,
+    h_val_ds: PairDataset | None = None,
+) -> dict:
+    """Train one stage, mixing hybrid and big batches by ``hybrid_frac``."""
+    opt, params = _make_optimizer(model, cfg, lr=lr)
+    steps = math.ceil(len(hybrid_ds) / cfg.batch_size) if hybrid_ds is not None else 0
+    if big_ds is not None:
+        steps = max(steps, math.ceil(len(big_ds) / cfg.batch_size))
+    steps = max(1, steps)
+    hybrid_steps = int(hybrid_frac * steps + 0.5) if hybrid_ds is not None else 0
+    if big_ds is None or hybrid_frac >= 1.0:
+        hybrid_steps = steps if hybrid_ds is not None else 0
+    h_val_b = (
+        full_batch(h_val_ds)
+        if h_val_ds is not None and len(h_val_ds)
+        else None
+    )
     print(
-        f"[{variant.name}] stage1 start {len(h_tr)} hybrid"
-        f" | epochs {cfg.epochs} batch {cfg.batch_size}",
+        f"[{variant.name}] {tag} start {len(hybrid_ds) if hybrid_ds else 0} hybrid"
+        f" + {len(big_ds) if big_ds else 0} big"
+        f" | epochs {epochs} batch {cfg.batch_size}",
         flush=True,
     )
     history = []
-    for epoch in range(cfg.epochs):
+    for epoch in range(epochs):
         t_epoch = time.perf_counter()
-        lr = cfg.lr * _warmup_scale(epoch, cfg.warmup_epochs)
+        epoch_lr = lr * _warmup_scale(epoch, cfg.warmup_epochs)
         for group in opt.param_groups:
-            group["lr"] = lr
+            group["lr"] = epoch_lr
         model.train()
-        hsum, hsteps = 0.0, 0
-        hbar = tqdm(
-            loader(h_tr, cfg.batch_size, shuffle=True, seed=cfg.seed + epoch),
-            desc=f"{variant.name} s1 e{epoch:03d} hybrid",
+        hgen = (
+            _cycle(
+                loader(
+                    hybrid_ds,
+                    cfg.batch_size,
+                    shuffle=True,
+                    seed=cfg.seed + epoch,
+                )
+            )
+            if hybrid_ds is not None
+            else None
+        )
+        bgen = (
+            _cycle(
+                loader(
+                    big_ds,
+                    cfg.batch_size,
+                    shuffle=True,
+                    seed=cfg.seed + epoch + 7919,
+                )
+            )
+            if big_ds is not None
+            else None
+        )
+        hsum = bsum = 0.0
+        hsteps = bsteps = 0
+        bar = tqdm(
+            range(steps),
+            desc=f"{variant.name} {tag} e{epoch:03d}",
             leave=False,
             disable=None,
             dynamic_ncols=True,
             file=sys.stderr,
         )
-        for batch in hbar:
+        for step in bar:
+            use_hybrid = step < hybrid_steps
+            batch = next(hgen) if use_hybrid else next(bgen)
             loss = _loss(model, batch, variant.probes, cfg)
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step()
-            hsum += float(loss.detach()) * batch["x"].shape[0]
-            hsteps += 1
-            hbar.set_postfix(loss=f"{float(loss.detach()):.4f}")
-        model.eval()
-        with torch.no_grad():
-            hv = float(_loss(model, h_va_b, variant.probes, cfg))
+            n = batch["x"].shape[0]
+            if use_hybrid:
+                hsum += float(loss.detach()) * n
+                hsteps += 1
+            else:
+                bsum += float(loss.detach()) * n
+                bsteps += 1
+            bar.set_postfix(loss=f"{float(loss.detach()):.4f}")
+        hv = None
         ent = None
-        if variant.probes == "attn":
+        model.eval()
+        if h_val_b is not None:
             with torch.no_grad():
-                (_, _), attn = _forward(model, h_va_b, "attn")
-            ent = float(-(attn * torch.log(attn + 1e-8)).sum(-1).mean())
-            writer.add_scalar(f"stage1/{variant.name}/probe_entropy", ent, epoch)
-        writer.add_scalar(
-            f"stage1/{variant.name}/hybrid_train", hsum / max(1, len(h_tr)), epoch
-        )
-        writer.add_scalar(f"stage1/{variant.name}/hybrid_val", hv, epoch)
-        writer.add_scalar(f"stage1/{variant.name}/lr", lr, epoch)
+                hv = float(_loss(model, h_val_b, variant.probes, cfg))
+            if variant.probes == "attn":
+                with torch.no_grad():
+                    (_, _), attn = _forward(model, h_val_b, "attn")
+                ent = float(-(attn * torch.log(attn + 1e-8)).sum(-1).mean())
+        htrain = hsum / max(1, hsteps * cfg.batch_size)
+        btrain = bsum / max(1, bsteps * cfg.batch_size)
+        writer.add_scalar(f"{tag}/{variant.name}/lr", epoch_lr, epoch)
+        if hsteps:
+            writer.add_scalar(f"{tag}/{variant.name}/hybrid_train", htrain, epoch)
+        if bsteps:
+            writer.add_scalar(f"{tag}/{variant.name}/big_train", btrain, epoch)
+        if hv is not None:
+            writer.add_scalar(f"{tag}/{variant.name}/hybrid_val", hv, epoch)
         history.append(
             {
+                "stage": stage,
                 "epoch": epoch,
-                "hybrid_train": hsum / max(1, len(h_tr)),
+                "hybrid_train": htrain if hsteps else None,
+                "big_train": btrain if bsteps else None,
                 "hybrid_val": hv,
-                "lr": lr,
+                "lr": epoch_lr,
                 "probe_entropy": ent,
                 "hybrid_steps": hsteps,
-            }
-        )
-        elapsed = time.perf_counter() - t_epoch
-        line = (
-            f"[{variant.name}] stage1 e{epoch:03d}/{cfg.epochs}"
-            f" | h_tr {hsum / max(1, len(h_tr)):.4f} h_val {hv:.4f}"
-        )
-        if ent is not None:
-            line += f" | H {ent:.3f}"
-        print(f"{line} | {elapsed:.1f}s", flush=True)
-    model.eval()
-    print(f"[{variant.name}] stage1 done: {len(history)} epochs", flush=True)
-    return {"model": model, "epochs_run": len(history), "history": history}
-
-
-def _fine_tune(
-    cfg: RunCfg, base_model, variant, train_ds: PairDataset, fold: int, writer
-) -> dict:
-    """Fine-tune a copy of the pretrained model on one big-program fold."""
-    model = copy.deepcopy(base_model)
-    opt, params = _make_optimizer(model, cfg, lr=cfg.stage2_lr)
-    history = []
-    for epoch in range(cfg.stage2_epochs):
-        t_epoch = time.perf_counter()
-        model.train()
-        bsum, bsteps = 0.0, 0
-        bbar = tqdm(
-            loader(train_ds, cfg.batch_size, shuffle=True, seed=cfg.seed + epoch),
-            desc=f"{variant.name} f{fold} e{epoch:03d} big",
-            leave=False,
-            disable=None,
-            dynamic_ncols=True,
-            file=sys.stderr,
-        )
-        for batch in bbar:
-            loss = _loss(model, batch, variant.probes, cfg)
-            opt.zero_grad()
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(params, 1.0)
-            opt.step()
-            bsum += float(loss.detach()) * batch["x"].shape[0]
-            bsteps += 1
-            bbar.set_postfix(loss=f"{float(loss.detach()):.4f}")
-        writer.add_scalar(
-            f"stage2/{variant.name}_fold{fold}/big_train",
-            bsum / max(1, len(train_ds)),
-            epoch,
-        )
-        history.append(
-            {
-                "epoch": epoch,
-                "big_train": bsum / max(1, len(train_ds)),
                 "big_steps": bsteps,
             }
         )
         elapsed = time.perf_counter() - t_epoch
-        print(
-            f"[{variant.name}] fold{fold} e{epoch:03d}/{cfg.stage2_epochs}"
-            f" | b_tr {bsum / max(1, len(train_ds)):.4f} | {elapsed:.1f}s",
-            flush=True,
-        )
+        line = f"[{variant.name}] {tag} e{epoch:03d}/{epochs}"
+        if hsteps:
+            line += f" | h_tr {htrain:.4f}"
+        if bsteps:
+            line += f" | b_tr {btrain:.4f}"
+        if hv is not None:
+            line += f" | h_val {hv:.4f}"
+        if ent is not None:
+            line += f" | H {ent:.3f}"
+        print(f"{line} | {elapsed:.1f}s", flush=True)
     model.eval()
-    print(
-        f"[{variant.name}] fold{fold} done: {len(history)} epochs",
-        flush=True,
-    )
+    print(f"[{variant.name}] {tag} done: {len(history)} epochs", flush=True)
     return {"model": model, "epochs_run": len(history), "history": history}
 
 
@@ -516,8 +577,8 @@ def _noise_floor(cfg: RunCfg) -> dict | None:
             dfs[rep] = pl.concat(
                 [pl.read_csv(d / "stat.csv") for d in single_runs(rep)]
             )
-        a = to_progress(dfs["r01"], CHANNELS, cfg.T)
-        b = to_progress(dfs["r02"], CHANNELS, cfg.T)
+        a = to_progress(dfs["r01"], CHANNELS, cfg.bins["ref"])
+        b = to_progress(dfs["r02"], CHANNELS, cfg.bins["ref"])
         acc.append(metrics(_pred_from_series(a), _pred_from_series(b), pair_mask(b)))
     if not acc:
         return None
@@ -542,19 +603,31 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
     run_meta = write_run_meta(run_dir, cfg, cfg.config_file)
     writer = SummaryWriter(log_dir=str(run_dir / "tb"))
 
+    _validate_stages(cfg)
     split = _splits(cfg, data if data is not None else _load_data(cfg))
     cond = condition_vector()
     probes = split["probes"]
-    folds = _cv_folds(split["big"], cfg.folds, cfg.seed)
+    counts = Counter(p.size for p in split["big"])
+    pretrain_sizes = [
+        s for s in cfg.pretrain_sizes if counts.get(s, 0) >= cfg.min_pairs_per_size
+    ]
+    skipped = [s for s in cfg.pretrain_sizes if s not in pretrain_sizes]
+    use = [p for p in split["big"] if p.size == "ref" or p.size in pretrain_sizes]
+    ref = [p for p in use if p.size == "ref"]
+    folds = _cv_folds(ref, cfg.folds, cfg.seed)
+    h_tr_ds = PairDataset(
+        split["h_train"], cond, probes=probes, library=split["library"]
+    )
+    h_val_ds = PairDataset(split["h_val"], cond, probes=probes)
 
-    # Baselines see the same pooled big-program test set as the CV model.
+    # Baselines see the same pooled ref-program test set as the CV model.
     rows, train, cv, drops = {}, {}, {}, {}
     affine = fit_affine(split["h_train"]) if "affine" in BASELINES else None
     for name in BASELINES:
         fold_rows, acc = [], []
-        for fold_index, (_, fold_test) in enumerate(folds):
+        for fold_index, (fold_train_ref, fold_test_ref) in enumerate(folds):
             fold_acc = []
-            for p in fold_test:
+            for p in fold_test_ref:
                 pair = Pair(
                     src=p.src,
                     dst=p.dst,
@@ -570,9 +643,10 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
             fold_rows.append(
                 {
                     "fold": fold_index,
-                    "n_train": len(split["big"]) - len(fold_test),
-                    "n_test": len(fold_test),
-                    "test_benchmarks": sorted({p.benchmark for p in fold_test}),
+                    "n_train": len(fold_train_ref),
+                    "n_test": len(fold_test_ref),
+                    "test_sizes": sorted({p.size for p in fold_test_ref}),
+                    "test_benchmarks": sorted({p.benchmark for p in fold_test_ref}),
                     "metrics": {
                         k: float(np.mean([m[k] for m in fold_acc])) for k in fold_acc[0]
                     },
@@ -608,7 +682,20 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
         if not variant.trainable:
             continue
         print(f"=== mode {name} ({mode_index}/{len(cfg.modes)}) ===", flush=True)
-        out = _train_stage1(cfg, variant, split, writer)
+        out = _fit_stage(
+            cfg,
+            _new_model(cfg),
+            variant,
+            h_tr_ds,
+            None,
+            cfg.stage_epochs[0],
+            1.0,
+            cfg.lr,
+            writer,
+            "stage0",
+            stage=0,
+            h_val_ds=h_val_ds,
+        )
         base_model = out["model"]
         torch.save(
             {"model": base_model.state_dict()},
@@ -616,19 +703,62 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
         )
 
         fold_rows = []
-        for fold_index, (fold_train, fold_test) in enumerate(folds):
-            train_ds = PairDataset(fold_train, cond, probes=probes)
-            ft = _fine_tune(cfg, base_model, variant, train_ds, fold_index, writer)
-            model = ft["model"]
-            batch = full_batch(PairDataset(fold_test, cond, probes=probes))
+        for fold_index, (fold_train_ref, fold_test_ref) in enumerate(folds):
+            model = copy.deepcopy(base_model)
+            held = {p.benchmark for p in fold_test_ref}
+            fold_pre = [
+                p
+                for p in use
+                if p.size in pretrain_sizes and p.benchmark not in held
+            ]
+            history = []
+            for s in range(1, len(cfg.stage_epochs) - 1):
+                ds = PairDataset(fold_pre, cond, probes=probes) if fold_pre else None
+                got = _fit_stage(
+                    cfg,
+                    model,
+                    variant,
+                    h_tr_ds,
+                    ds,
+                    cfg.stage_epochs[s],
+                    cfg.stage_hybrid_frac[s],
+                    cfg.lr,
+                    writer,
+                    f"fold{fold_index}/stage{s}",
+                    stage=s,
+                    h_val_ds=h_val_ds,
+                )
+                model = got["model"]
+                history += got["history"]
+            ref_ds = PairDataset(fold_train_ref, cond, probes=probes)
+            last = len(cfg.stage_epochs) - 1
+            got = _fit_stage(
+                cfg,
+                model,
+                variant,
+                None,
+                ref_ds,
+                cfg.stage_epochs[last],
+                0.0,
+                cfg.stage2_lr,
+                writer,
+                f"fold{fold_index}/stage{last}",
+                stage=last,
+            )
+            model = got["model"]
+            history += got["history"]
+            batch = full_batch(PairDataset(fold_test_ref, cond, probes=probes))
             fold_rows.append(
                 {
                     "fold": fold_index,
-                    "n_train": len(fold_train),
-                    "n_test": len(fold_test),
-                    "test_benchmarks": sorted({p.benchmark for p in fold_test}),
-                    "metrics": _mode_metrics(model, variant.probes, batch, fold_test),
-                    "history": ft["history"],
+                    "n_train": len(fold_train_ref),
+                    "n_test": len(fold_test_ref),
+                    "test_sizes": sorted({p.size for p in fold_test_ref}),
+                    "test_benchmarks": sorted({p.benchmark for p in fold_test_ref}),
+                    "metrics": _mode_metrics(
+                        model, variant.probes, batch, fold_test_ref
+                    ),
+                    "history": history,
                 }
             )
             torch.save(
@@ -651,14 +781,14 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
             for k in keys
         }
         cv[name] = fold_rows
-        all_big = full_batch(PairDataset(split["big"], cond, probes=probes))
+        all_ref = full_batch(PairDataset(ref, cond, probes=probes))
         hybrid_test[name] = _mode_metrics(
             base_model, variant.probes, h_test, split["h_test"]
         )
         train[name] = out
         if variant.probes == "attn":
-            drops[name] = _drop_test(base_model, all_big, split["big"])
-            wrep = _weight_report(base_model, all_big, split["big"], split["library"])
+            drops[name] = _drop_test(base_model, all_ref, ref)
+            wrep = _weight_report(base_model, all_ref, ref, split["library"])
             (run_dir / "checkpoints" / "probe_weights.json").write_text(
                 json.dumps(wrep, indent=2)
             )
@@ -677,7 +807,14 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
         "direction": f"{SRC_MACHINE} -> {DST_MACHINE}",
         "counts": {
             "hybrid": len(split["hybrid"]),
-            "big": len(split["big"]),
+            "big": len(use),
+            "ref": len(ref),
+            "sizes": dict(counts),
+            "pretrain_sizes": pretrain_sizes,
+            "skipped_pretrain_sizes": skipped,
+            "bins": cfg.bins,
+            "stage_epochs": list(cfg.stage_epochs),
+            "stage_hybrid_frac": list(cfg.stage_hybrid_frac),
             "folds": len(folds),
             "split": {
                 "hybrid": [
@@ -688,7 +825,7 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
             },
             "probe_missing": split.get("probe_missing", []),
         },
-        "stage1": {
+        "stage0": {
             name: {
                 "epochs_run": t["epochs_run"],
                 "history": t["history"],
@@ -701,15 +838,15 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
         "drop": drops,
         "weights": _weight_report(
             train["attn"]["model"],
-            full_batch(PairDataset(split["big"], cond, probes=probes)),
-            split["big"],
+            full_batch(PairDataset(ref, cond, probes=probes)),
+            ref,
             split["library"],
         )
         if "attn" in train
         else None,
         "noise_floor": noise,
         "audit": audit,
-        "big_test_benchmarks": sorted({p.benchmark for p in split["big"]}),
+        "big_test_benchmarks": sorted({p.benchmark for p in ref}),
         "big_val_benchmarks": [],
     }
     (run_dir / "report.json").write_text(json.dumps(report, indent=2))
@@ -744,20 +881,26 @@ def _markdown(r: dict) -> str:
         (
             f"hybrid {r['counts']['hybrid']} (train/val/test "
             f"{r['counts']['split']['hybrid']}); "
-            f"big {r['counts']['big']} in {r['counts']['folds']}-fold CV"
+            f"big ref {r['counts']['ref']} in {r['counts']['folds']}-fold CV"
+        ),
+        (
+            f"bins {r['counts']['bins']}; stages {r['counts']['stage_epochs']}; "
+            f"hybrid frac {r['counts']['stage_hybrid_frac']}; "
+            f"pretrain sizes {r['counts']['pretrain_sizes']} "
+            f"(skipped {r['counts']['skipped_pretrain_sizes']})"
         ),
         f"held-out benchmarks (every fold pooled): {r['big_test_benchmarks']}",
         "",
-        "## Stage 1: hybrid pretraining",
+        "## Stage 0: hybrid pretraining",
         "| mode | epochs |",
         "|---|---|",
     ]
-    for name, t in r["stage1"].items():
+    for name, t in r["stage0"].items():
         lines.append(f"| {name} | {t['epochs_run']} |")
     n_folds = r["counts"]["folds"]
     lines += [
         "",
-        f"## Big held-out: {n_folds}-fold average",
+        f"## Ref held-out: {n_folds}-fold average",
         "| model | " + " | ".join(cols) + " |",
         "|---|" + "---|" * len(cols),
     ]
@@ -778,7 +921,10 @@ def _markdown(r: dict) -> str:
             lines += [
                 "",
                 f"### Fold {fold_index}",
-                f"benchmarks: {benches}; n_test: {sample['n_test']}",
+                (
+                    f"benchmarks: {benches}; sizes: {sample['test_sizes']}; "
+                    f"n_test: {sample['n_test']}"
+                ),
                 "",
                 "| model | " + " | ".join(cols) + " |",
                 "|---|" + "---|" * len(cols),
@@ -850,10 +996,12 @@ def main() -> None:
         cfg.config_file = args.config
     else:
         cfg = RunCfg()
-    for name in ("model", "slug", "stamp", "run_root", "epochs", "seed"):
+    for name in ("model", "slug", "stamp", "run_root", "seed"):
         value = getattr(args, name)
         if value is not None:
             setattr(cfg, name, value)
+    if args.epochs is not None:
+        cfg.stage_epochs = tuple(args.epochs for _ in cfg.stage_epochs)
     if args.modes is not None:
         cfg.modes = tuple(args.modes.split(","))
 
