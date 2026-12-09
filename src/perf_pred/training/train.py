@@ -39,20 +39,14 @@ from perf_pred.config import (
     write_run_meta,
 )
 from perf_pred.data.channels import CHANNELS
-from perf_pred.data.corpus import (
-    DST_MACHINE,
-    SRC_MACHINE,
-    load_pairs_corpus,
-    load_probe_bank,
-)
-from perf_pred.data.dataset import load_pairs, pair_mask
-from perf_pred.data.prep import build_manifest
-from perf_pred.data.probe_library import build_library, load_library
+from perf_pred.data.corpus import DST_MACHINE, SRC_MACHINE
+from perf_pred.data.dataset import pair_mask
 from perf_pred.data.progress import to_progress
 from perf_pred.data.schemas import Pair, SeriesPair
 from perf_pred.models.baselines import fit_affine, identity
 from perf_pred.models.transformer import ProgressTransformer, reconstruct
 from perf_pred.models.variants import BASELINES, TRAINED_VARIANTS, VARIANTS
+from perf_pred.training.data import load_data
 from perf_pred.training.datasets import (
     PairDataset,
     condition_vector,
@@ -157,32 +151,12 @@ def _check_plans(pairs: list[SeriesPair]) -> None:
 
 
 def _load_data(cfg: RunCfg) -> dict:
-    library = (
-        load_library(cfg.library)
-        if cfg.library.exists()
-        else build_library(cfg.library)
-    )
-    probes, missing = load_probe_bank(
-        cfg.npz, library, DST_MACHINE, T_m=cfg.bins["probe"]
-    )
-    hybrid = load_pairs_corpus(cfg.npz, hybrid=True, T=cfg.bins["hybrid"])
-    if not hybrid:
-        raise SystemExit("no hybrid pairs; run the hybrid adapter for both machines")
-    _check_plans(hybrid)
-    manifest = build_manifest(
-        cfg.processed,
+    return load_data(
+        cfg,
         sizes=("ref", "train", "test"),
-        bins=cfg.bins,
-        min_rows_per_bin=cfg.min_rows_per_bin,
+        gate_bins=cfg.bins,
+        width_bins=cfg.bins,
     )
-    big = [p for p in load_pairs(manifest, cfg.processed, bins=cfg.bins) if p.benchmark]
-    return {
-        "hybrid": hybrid,
-        "big": big,
-        "probes": probes,
-        "library": library,
-        "probe_missing": missing,
-    }
 
 
 def _splits(cfg: RunCfg, data: dict) -> dict:
