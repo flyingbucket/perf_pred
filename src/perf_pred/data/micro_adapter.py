@@ -235,7 +235,7 @@ def build_probe_npz(
         "functions": sorted({p["function"] for p in probes}),
         "n": len(probes),
     }
-    if library_path is not None:
+    if library_path is not None and probes:
         library_path.parent.mkdir(parents=True, exist_ok=True)
         library_path.write_text(json.dumps(library, indent=2) + "\n")
     return {
