@@ -28,20 +28,16 @@ import torch
 from perf_pred.config import build_cfg
 from perf_pred.data.dataset import pair_mask
 from perf_pred.models.baselines import fit_affine, identity
-from perf_pred.models.transformer import ProgressTransformer
-from perf_pred.models.variants import VARIANTS
+from perf_pred.models.registry import _mode_metrics as _spec_mode_metrics, get_model
 from perf_pred.training.datasets import (
     PairDataset,
     condition_vector,
     full_batch,
 )
 from perf_pred.training.metrics import _pred_from_series, metrics
-from perf_pred.training.train import (
-    RunCfg,
-    _load_data,
-    _mode_metrics,
-    _splits,
-)
+from perf_pred.training.pipelines.staged_cv import _splits
+from perf_pred.training.run_config import RunCfg
+from perf_pred.training.train import _load_data
 
 METRICS = [
     "log1p_rmse",
@@ -68,23 +64,13 @@ def _load_cfg(run_dir: Path) -> RunCfg:
     return build_cfg(RunCfg, params)
 
 
-def _load_model(cfg: RunCfg, path: Path) -> ProgressTransformer:
-    model = ProgressTransformer(
-        cond_dim=40,
-        tokens=cfg.tokens,
-        patch=cfg.patch,
-        d_model=cfg.d_model,
-        n_heads=cfg.n_heads,
-        n_layers=cfg.n_layers,
-        dropout=cfg.dropout,
-        stem_channels=cfg.stem_channels,
-        probe_hidden=cfg.probe_hidden,
-        window=cfg.window,
-    )
+def _load_model(spec, cfg: RunCfg, path: Path, variant_name: str, n_probes: int):
     state = torch.load(path, map_location="cpu", weights_only=True)
-    model.load_state_dict(state["model"])
+    model, aux = spec.load(cfg, spec.variants[variant_name], n_probes, state)
     model.eval()
-    return model
+    if aux is not None:
+        aux.eval()
+    return model, aux
 
 
 def _baseline_pred(name: str, pair, cond, affine) -> SimpleNamespace:
@@ -148,11 +134,13 @@ def _markdown(
 
 def infer(run_dir: Path, out_dir: Path, source: str, modes: list[str]) -> dict:
     cfg = _load_cfg(run_dir)
+    spec = get_model(cfg.model)
     split = _splits(cfg, _load_data(cfg))
     report = json.loads((run_dir / "report.json").read_text())
     fold_of = _fold_lookup(report)
     cond = condition_vector()
     probes = torch.as_tensor(split["probes"], dtype=torch.float32)
+    n_probes = probes.shape[0]
     affine = fit_affine(split["h_train"])
 
     models = {}
@@ -168,7 +156,7 @@ def infer(run_dir: Path, out_dir: Path, source: str, modes: list[str]) -> dict:
     def model_for(mode: str, fold: int):
         key = (mode, fold if source == "fold" else -1)
         if key not in models:
-            models[key] = _load_model(cfg, checkpoint(mode, fold))
+            models[key] = _load_model(spec, cfg, checkpoint(mode, fold), mode, n_probes)
         return models[key]
 
     rows = []
@@ -188,9 +176,9 @@ def infer(run_dir: Path, out_dir: Path, source: str, modes: list[str]) -> dict:
             row.update(metrics(pred, _pred_from_series(pair.dst), pair_mask(pair.dst)))
             rows.append(row)
         for mode in modes:
-            model = model_for(mode, fold)
-            probe_mode = VARIANTS[mode].probes if mode in VARIANTS else mode
-            got = _mode_metrics(model, probe_mode, full, [pair])
+            model, aux = model_for(mode, fold)
+            probe_mode = spec.variants[mode].probes if mode in spec.variants else mode
+            got = _spec_mode_metrics(spec, model, aux, probe_mode, full, [pair])
             rows.append(
                 {
                     "benchmark": pair.benchmark,

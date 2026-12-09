@@ -2,12 +2,22 @@
 
 One TOML per run, hand-written for tuning. Reserved keys:
 
-- `model`: model directory under `experiments/`, e.g. `transformer`
+- `model`: model family, e.g. `transformer` or `cnn-film`
+- `pipeline`: training strategy for that model, e.g. `staged_cv` or `single_loop`
 - `slug`: short hypothesis label, lowercase and hyphenated
 - `description`: free text
 
 Every other key maps to a field of `RunCfg` in
-`src/perf_pred/training/train.py`. Unknown keys fail before training starts.
+`src/perf_pred/training/run_config.py`. Unknown keys fail before training starts.
+
+Declared `(model, pipeline)` pairs:
+
+| model | pipeline |
+|---|---|
+| `transformer` | `staged_cv` |
+| `cnn-film` | `single_loop` |
+
+A model rejects any pipeline outside its allowed set at config load.
 
 ```bash
 # see where a config will write without running it

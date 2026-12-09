@@ -1,6 +1,7 @@
 # End-to-end probe-attention transformer: pretrain, then ref 4-fold CV.
 # Run: uv run python -m perf_pred.training.train --config configs/transformer/end2end.toml
 model = "transformer"
+pipeline = "staged_cv"
 slug = "end2end"
 description = "staged patch-token transformer over progress bins with probe cross-attention"
 
