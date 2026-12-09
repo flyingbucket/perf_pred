@@ -43,7 +43,12 @@ def test_config_splits_meta_and_params(tmp_path):
         'stage_epochs = [2, 1]\nmodes = ["scratch"]\nprocessed = "data/x"\n'
     )
     meta, params = load_run_config(path)
-    assert meta == {"model": "cnn-film", "slug": "x-1", "description": "d"}
+    assert meta == {
+        "model": "cnn-film",
+        "pipeline": "single_loop",
+        "slug": "x-1",
+        "description": "d",
+    }
     cfg = build_cfg(RunCfg, params)
     assert cfg.stage_epochs == (2, 1)
     assert cfg.modes == ("scratch",)
@@ -56,6 +61,41 @@ def test_pipeline_is_a_meta_key(tmp_path):
     meta, params = load_run_config(path)
     assert meta["pipeline"] == "single_loop"
     assert "pipeline" not in params
+
+
+def test_pipeline_defaults_to_the_model_default(tmp_path):
+    path = tmp_path / "run.toml"
+    path.write_text('model = "transformer"\nslug = "x"\n')
+    meta, _params = load_run_config(path)
+    assert meta["pipeline"] == "staged_cv"
+
+
+def test_unknown_model_fails_at_config_load(tmp_path):
+    path = tmp_path / "run.toml"
+    path.write_text('model = "nope"\nslug = "x"\n')
+    with pytest.raises(ValueError, match="unknown model.*transformer"):
+        load_run_config(path)
+
+
+def test_unknown_pipeline_fails_at_config_load(tmp_path):
+    path = tmp_path / "run.toml"
+    path.write_text('model = "transformer"\npipeline = "nope"\nslug = "x"\n')
+    with pytest.raises(ValueError, match="unknown pipeline.*staged_cv"):
+        load_run_config(path)
+
+
+def test_incompatible_pair_fails_at_config_load(tmp_path):
+    path = tmp_path / "run.toml"
+    path.write_text('model = "cnn-film"\npipeline = "staged_cv"\nslug = "x"\n')
+    with pytest.raises(ValueError, match="does not support pipeline.*single_loop"):
+        load_run_config(path)
+
+
+def test_validation_can_be_skipped_for_raw_parsing(tmp_path):
+    path = tmp_path / "run.toml"
+    path.write_text('model = "nope"\nslug = "x"\n')
+    meta, _params = load_run_config(path, validate=False)
+    assert meta == {"model": "nope", "slug": "x"}
 
 
 def test_config_requires_model_and_slug(tmp_path):

@@ -86,8 +86,35 @@ def run_dir(run_root: Path | str, model: str, slug: str, stamp: str) -> Path:
     return Path(run_root) / model / f"{stamp}-{slug}"
 
 
-def load_run_config(path: Path | str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Parse a TOML run config into ``(meta, params)``."""
+def validate_run_meta(meta: dict[str, Any]) -> str:
+    """Reject an unknown model/pipeline pair and resolve the default pipeline.
+
+    Returns the concrete pipeline name and writes it back to ``meta`` so a
+    loaded config always states both choices.  Imports are local: the config
+    module stays importable without torch for pure path utilities.
+    """
+    from perf_pred.models.registry import get_model
+    from perf_pred.training.pipelines import get_pipeline
+
+    model = str(meta["model"])
+    spec = get_model(model)
+    pipeline = str(meta.get("pipeline") or spec.default_pipeline)
+    get_pipeline(pipeline)
+    if pipeline not in spec.allowed_pipelines:
+        raise ValueError(
+            f"model {model!r} does not support pipeline {pipeline!r}; "
+            f"allowed: {sorted(spec.allowed_pipelines)}"
+        )
+    meta["pipeline"] = pipeline
+    return pipeline
+
+
+def load_run_config(path: Path | str, *, validate: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Parse a TOML run config into ``(meta, params)``.
+
+    With ``validate`` (the default) the model and pipeline names are checked
+    against the registries here, before any data is loaded.
+    """
     path = Path(path)
     doc = tomllib.loads(path.read_text())
     meta = {k: doc.pop(k) for k in META_KEYS if k in doc}
@@ -98,6 +125,8 @@ def load_run_config(path: Path | str) -> tuple[dict[str, Any], dict[str, Any]]:
     _check_name("slug", str(meta["slug"]))
     if set(doc) == {"params"}:
         doc = doc["params"]
+    if validate:
+        validate_run_meta(meta)
     return meta, doc
 
 
