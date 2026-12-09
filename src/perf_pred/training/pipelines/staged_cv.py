@@ -174,9 +174,7 @@ def _validate_stages(cfg: RunCfg) -> None:
         raise SystemExit(f"bins missing required categories: {sorted(missing)}")
     bad = set(cfg.pretrain_sizes) - {"train", "test"}
     if bad:
-        raise SystemExit(
-            f"pretrain_sizes may only name train/test, got {sorted(bad)}"
-        )
+        raise SystemExit(f"pretrain_sizes may only name train/test, got {sorted(bad)}")
 
 
 def _fit_stage(
@@ -207,11 +205,7 @@ def _fit_stage(
         raise SystemExit(f"{tag}: no hybrid pairs for a hybrid step")
     if steps > hybrid_steps and (big_ds is None or not len(big_ds)):
         raise SystemExit(f"{tag}: no big pairs for a big step")
-    h_val_b = (
-        full_batch(h_val_ds)
-        if h_val_ds is not None and len(h_val_ds)
-        else None
-    )
+    h_val_b = full_batch(h_val_ds) if h_val_ds is not None and len(h_val_ds) else None
     print(
         f"[{variant.name}] {tag} start {len(hybrid_ds) if hybrid_ds else 0} hybrid"
         f" + {len(big_ds) if big_ds else 0} big"
@@ -344,9 +338,7 @@ def _weighted_mean(rows: list[dict], key: str) -> float:
     return sum(r["metrics"][key] * r["n_test"] for r in rows) / total
 
 
-def _pretrain_subset(
-    use: list[Pair], sizes: list[str], held: set[str]
-) -> list[Pair]:
+def _pretrain_subset(use: list[Pair], sizes: list[str], held: set[str]) -> list[Pair]:
     """Pairs a fold may pretrain on: right size, benchmark not held out."""
     return [p for p in use if p.size in sizes and p.benchmark not in held]
 
@@ -661,10 +653,7 @@ def markdown(r: dict) -> str:
             f"pretrain sizes {r['counts']['pretrain_sizes']} "
             f"(skipped {r['counts']['skipped_pretrain_sizes']})"
         ),
-        (
-            "final ref stage: stage "
-            f"{len(r['counts']['stage_epochs']) - 1} per fold"
-        ),
+        (f"final ref stage: stage {len(r['counts']['stage_epochs']) - 1} per fold"),
         f"held-out benchmarks (every fold pooled): {r['big_test_benchmarks']}",
         "",
         "## Stage 0: hybrid pretraining",
@@ -751,5 +740,3 @@ def markdown(r: dict) -> str:
         "- Big-program CV has one pair per benchmark for most programs; read per-benchmark deltas.",
     ]
     return "\n".join(lines) + "\n"
-
-

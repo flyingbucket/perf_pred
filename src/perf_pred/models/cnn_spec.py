@@ -143,8 +143,9 @@ CNN_SPEC = ModelSpec(
     forward=_forward,
     aux_loss=_aux_loss,
     no_decay=lambda model, aux: [],
-    parameters=lambda model, aux: list(model.parameters())
-    + (list(aux.parameters()) if aux is not None else []),
+    parameters=lambda model, aux: (
+        list(model.parameters()) + (list(aux.parameters()) if aux is not None else [])
+    ),
     drop_test=_drop_test,
     weight_report=_weight_report,
     checkpoint=lambda model, aux: {

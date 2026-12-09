@@ -214,9 +214,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=None)
-    ap.add_argument(
-        "--source", choices=("fold", "stage0", "stage1"), default="fold"
-    )
+    ap.add_argument("--source", choices=("fold", "stage0", "stage1"), default="fold")
     ap.add_argument("--modes", default="scratch,uniform,attn")
     args = ap.parse_args()
 

@@ -43,7 +43,9 @@ def _build(cfg: Any, variant: Variant) -> ProgressTransformer:
 
 
 def _forward(model, aux, batch, mode: str, probe_mask=None) -> Prediction:
-    probes = expand_probes(batch["probes"], batch["x"].shape[0]) if mode != "off" else None
+    probes = (
+        expand_probes(batch["probes"], batch["x"].shape[0]) if mode != "off" else None
+    )
     dr, dd, attn = model(
         batch["x"], batch["cond"], probes, mode=mode, probe_mask=probe_mask
     )

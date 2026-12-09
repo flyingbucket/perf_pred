@@ -109,7 +109,9 @@ def validate_run_meta(meta: dict[str, Any]) -> str:
     return pipeline
 
 
-def load_run_config(path: Path | str, *, validate: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
+def load_run_config(
+    path: Path | str, *, validate: bool = True
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Parse a TOML run config into ``(meta, params)``.
 
     With ``validate`` (the default) the model and pipeline names are checked

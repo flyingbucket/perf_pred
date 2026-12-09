@@ -199,9 +199,7 @@ def test_read_progress_names_the_missing_key(tmp_path: Path):
 Update `tests/data/test_micro_adapter.py` to request extra widths:
 
 ```python
-res = build_micro_npz(
-    tmp_path / "processed", report, out, bins=(32, 64, 128, 1024)
-)
+res = build_micro_npz(tmp_path / "processed", report, out, bins=(32, 64, 128, 1024))
 ...
 assert z["rates"].shape == (7, 32)
 assert z["rates64"].shape == (7, 64)
@@ -353,9 +351,7 @@ self.stem = nn.Sequential(
     nn.Conv1d(stem_channels, stem_channels, 5, padding=4, dilation=2),
     nn.GELU(),
 )
-self.patch_conv = nn.Conv1d(
-    stem_channels, d_model, kernel_size=patch, stride=patch
-)
+self.patch_conv = nn.Conv1d(stem_channels, d_model, kernel_size=patch, stride=patch)
 self.pos = nn.Parameter(torch.randn(1, tokens, d_model) * 0.02)
 ...
 self.rel_dim = 8
@@ -370,14 +366,14 @@ nn.init.zeros_(self.out.bias)
 Forward after the blocks:
 
 ```python
-h = self.norm(tokens_tensor)                      # (B, N, d)
+h = self.norm(tokens_tensor)  # (B, N, d)
 t = x.shape[-1]
 idx = (torch.arange(t, device=x.device) * self.tokens) // t
 u = ((torch.arange(t, device=x.device) + 0.5) * self.tokens / t - idx).float()
-ctx = h[:, idx]                                   # (B, T, d)
+ctx = h[:, idx]  # (B, T, d)
 rel = self.rel(u.unsqueeze(-1)).unsqueeze(0).expand(ctx.shape[0], -1, -1)
 z = torch.cat([ctx, rel, raw, local.transpose(1, 2)], dim=-1)
-out = self.out(z)                                 # (B, T, 7)
+out = self.out(z)  # (B, T, 7)
 return out[..., :6].transpose(1, 2), out[..., 6], weights
 ```
 
@@ -586,8 +582,19 @@ Use `_cycle(loader(...))` for each dataset. For each step pick hybrid or big, ru
 Per-fold orchestration:
 
 ```python
-stage0 = _fit_stage(..., hybrid_ds=h_tr, big_ds=None, epochs=cfg.stage_epochs[0], hybrid_frac=1.0, lr=cfg.lr, tag="stage0")
-torch.save({"model": stage0["model"].state_dict()}, run_dir / "checkpoints" / f"end2end_{name}.pt")
+stage0 = _fit_stage(
+    ...,
+    hybrid_ds=h_tr,
+    big_ds=None,
+    epochs=cfg.stage_epochs[0],
+    hybrid_frac=1.0,
+    lr=cfg.lr,
+    tag="stage0",
+)
+torch.save(
+    {"model": stage0["model"].state_dict()},
+    run_dir / "checkpoints" / f"end2end_{name}.pt",
+)
 
 for fold_index, (fold_train_ref, fold_test_ref) in enumerate(folds):
     model = copy.deepcopy(stage0["model"])
@@ -596,16 +603,39 @@ for fold_index, (fold_train_ref, fold_test_ref) in enumerate(folds):
     history = []
     for s in range(1, len(cfg.stage_epochs) - 1):
         ds = PairDataset(fold_pre, cond, probes=probes) if fold_pre else None
-        out = _fit_stage(..., model, ..., h_tr, ds, cfg.stage_epochs[s],
-                         cfg.stage_hybrid_frac[s], cfg.lr, writer, f"fold{fold_index}/stage{s}")
+        out = _fit_stage(
+            ...,
+            model,
+            ...,
+            h_tr,
+            ds,
+            cfg.stage_epochs[s],
+            cfg.stage_hybrid_frac[s],
+            cfg.lr,
+            writer,
+            f"fold{fold_index}/stage{s}",
+        )
         history += out["history"]
     ref_ds = PairDataset(fold_train_ref, cond, probes=probes)
-    out = _fit_stage(..., model, ..., None, ref_ds, cfg.stage_epochs[-1],
-                     0.0, cfg.stage2_lr, writer, f"fold{fold_index}/stage{n-1}")
+    out = _fit_stage(
+        ...,
+        model,
+        ...,
+        None,
+        ref_ds,
+        cfg.stage_epochs[-1],
+        0.0,
+        cfg.stage2_lr,
+        writer,
+        f"fold{fold_index}/stage{n - 1}",
+    )
     history += out["history"]
-    metrics = _mode_metrics(out["model"], variant.probes,
-                            full_batch(PairDataset(fold_test_ref, cond, probes=probes)),
-                            fold_test_ref)
+    metrics = _mode_metrics(
+        out["model"],
+        variant.probes,
+        full_batch(PairDataset(fold_test_ref, cond, probes=probes)),
+        fold_test_ref,
+    )
 ```
 
 Each fold row records `test_sizes=sorted({p.size for p in fold_test_ref})`, `n_train`, `n_test`, `test_benchmarks`, `metrics`, `history`.

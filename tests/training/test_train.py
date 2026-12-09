@@ -191,9 +191,7 @@ def test_warmup_scales_the_learning_rate():
 
 
 def test_stage0_history_records_the_warmup_learning_rate(tmp_path):
-    rep = run(
-        tiny_cfg(tmp_path, warmup_epochs=2, stage_epochs=(2, 1, 1)), data=_data()
-    )
+    rep = run(tiny_cfg(tmp_path, warmup_epochs=2, stage_epochs=(2, 1, 1)), data=_data())
     lrs = [h["lr"] for h in rep.history["attn"]]
     assert lrs[0] == pytest.approx(1.5e-4)
     assert lrs[1] == pytest.approx(3e-4)
@@ -213,9 +211,7 @@ def test_report_has_one_table_per_fold_and_average(tmp_path):
 
 def test_stage_arrays_must_match_and_end_on_ref():
     with pytest.raises(SystemExit, match="last"):
-        _validate_stages(
-            tiny_cfg(Path("/tmp"), stage_hybrid_frac=(1.0, 0.5, 0.2))
-        )
+        _validate_stages(tiny_cfg(Path("/tmp"), stage_hybrid_frac=(1.0, 0.5, 0.2)))
 
 
 def test_only_ref_is_used_for_final_fit_and_evaluation(tmp_path):

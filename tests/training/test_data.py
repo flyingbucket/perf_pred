@@ -21,9 +21,7 @@ def _cfg() -> SimpleNamespace:
 def _patch(monkeypatch, calls: dict):
     monkeypatch.setattr(mod, "load_library", lambda path: {"n": 1})
     monkeypatch.setattr(mod, "build_library", lambda path: {"n": 1})
-    monkeypatch.setattr(
-        mod, "load_probe_bank", lambda *a, **k: (object(), [])
-    )
+    monkeypatch.setattr(mod, "load_probe_bank", lambda *a, **k: (object(), []))
     monkeypatch.setattr(mod, "load_pairs_corpus", lambda *a, **k: [object()])
     monkeypatch.setattr(mod, "check_plans", lambda pairs: None)
     monkeypatch.setattr(
@@ -47,7 +45,13 @@ def test_cnn_policy_keeps_fixed_gate_and_bins_width(monkeypatch):
     assert calls == {
         "sizes": ("ref", "test"),
         "gate_bins": None,
-        "width_bins": {"hybrid": 128, "probe": 32, "ref": 128, "train": 128, "test": 128},
+        "width_bins": {
+            "hybrid": 128,
+            "probe": 32,
+            "ref": 128,
+            "train": 128,
+            "test": 128,
+        },
     }
 
 

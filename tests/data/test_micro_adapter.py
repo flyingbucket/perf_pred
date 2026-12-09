@@ -56,9 +56,7 @@ def test_build_micro_npz_per_config(tmp_path):
         )
     )
     out = tmp_path / "npz"
-    res = build_micro_npz(
-        tmp_path / "processed", report, out, bins=(32, 64, 128, 1024)
-    )
+    res = build_micro_npz(tmp_path / "processed", report, out, bins=(32, 64, 128, 1024))
     assert res["configs"] == 1
     z = np.load(out / "magi_desktop" / "chase_cfg000.npz", allow_pickle=True)
     assert z["rates"].shape == (7, 32)

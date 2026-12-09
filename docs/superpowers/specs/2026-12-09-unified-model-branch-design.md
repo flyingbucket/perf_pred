@@ -142,7 +142,8 @@ probe = 32
 新增 `src/perf_pred/models/registry.py`：
 
 ```python
-Prediction = tuple[Tensor, Tensor, Tensor | None]   # rates, durations, signal
+Prediction = tuple[Tensor, Tensor, Tensor | None]  # rates, durations, signal
+
 
 @dataclass(frozen=True)
 class ModelSpec:
@@ -152,13 +153,16 @@ class ModelSpec:
     variants: Mapping[str, Variant]
     build: Callable[[RunCfg, Variant], nn.Module]
     build_aux: Callable[[RunCfg, Variant, int], nn.Module | None]
-    forward: Callable[..., Prediction]   # (model, aux, batch, mode, probe_mask=None)
-    aux_loss: Callable[[nn.Module | None, dict[str, Tensor], Tensor | None, str], Tensor | None]
+    forward: Callable[..., Prediction]  # (model, aux, batch, mode, probe_mask=None)
+    aux_loss: Callable[
+        [nn.Module | None, dict[str, Tensor], Tensor | None, str], Tensor | None
+    ]
     no_decay: Callable[[nn.Module, nn.Module | None], list[Tensor]]
     parameters: Callable[[nn.Module, nn.Module | None], list[Tensor]]
-    drop_test: Callable[..., dict]       # model-specific probe ablation report
+    drop_test: Callable[..., dict]  # model-specific probe ablation report
     checkpoint: Callable[[nn.Module, nn.Module | None], dict]
     load: Callable[[RunCfg, Variant, int, dict], tuple[nn.Module, nn.Module | None]]
+
 
 MODELS: dict[str, ModelSpec] = {
     "transformer": TransformerSpec,
@@ -190,17 +194,20 @@ class RunContext:
     run_dir: Path
     writer: SummaryWriter
 
+
 @dataclass(frozen=True)
 class PipelineSpec:
     name: str
     run: Callable[[RunContext], PipelineResult]
     markdown: Callable[[dict], str]
 
+
 @dataclass
 class PipelineResult:
     report: dict
     history: dict
     metrics: dict
+
 
 PIPELINES: dict[str, PipelineSpec] = {
     "staged_cv": staged_cv,
