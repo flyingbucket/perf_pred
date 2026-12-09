@@ -20,14 +20,10 @@ from pathlib import Path
 
 import numpy as np
 
-from perf_pred.data.corpus import (
-    DST_MACHINE,
-    SRC_MACHINE,
-    load_corpus,
-    load_pairs_corpus,
-)
+from perf_pred.data.corpus import DST_MACHINE, SRC_MACHINE
 from perf_pred.data.dataset import load_pairs
 from perf_pred.data.features import apply_signature_stats, signature, signature_stats
+from perf_pred.data.npz_io import read_progress
 from perf_pred.data.prep import build_manifest
 from perf_pred.data.probe_library import build_library, load_library
 
@@ -45,9 +41,6 @@ def audit(library_path: Path, npz_root: Path, processed: Path, out_path: Path) -
     )
     probes = library["probes"]
 
-    pure = {
-        m: load_corpus(npz_root, m, hybrid=False) for m in (SRC_MACHINE, DST_MACHINE)
-    }
     big_pairs = [
         p
         for p in load_pairs(build_manifest(processed), processed, T=128)
@@ -58,22 +51,27 @@ def audit(library_path: Path, npz_root: Path, processed: Path, out_path: Path) -
     mean, std = signature_stats(big_src)
     stats = (mean, std)
 
-    pure_sigs = []
-    per_machine_pure = {}
-    for m, corpus in pure.items():
-        sigs = np.stack([signature(ps) for ps, _ in corpus.values()])
-        sigs = np.stack(apply_signature_stats(list(sigs), stats))
-        per_machine_pure[m] = sigs
-        pure_sigs.append(sigs)
+    # Probes are their own corpus now: one collected single-kernel npz per
+    # probe, loaded directly instead of picking rows out of a pure grid.
+    probe_series: dict[str, dict[str, object]] = {}
+    for m in (SRC_MACHINE, DST_MACHINE):
+        series = {}
+        for probe in probes:
+            bench = probe["bench"]
+            stem = bench.removesuffix("_r")
+            path = npz_root / m / f"{stem}.npz"
+            if path.exists():
+                series[stem] = read_progress(path, T=32)[0]
+        probe_series[m] = series
 
     probe_sigs: dict[str, np.ndarray] = {}
     missing: list[str] = []
     machine_gap: dict[str, float] = {}
     for probe in probes:
-        bench = probe["bench"][:-2] if probe["bench"].endswith("_r") else probe["bench"]
+        bench = probe["bench"].removesuffix("_r")
         try:
-            a = np.asarray(signature(pure[SRC_MACHINE][bench][0]))
-            b = np.asarray(signature(pure[DST_MACHINE][bench][0]))
+            a = np.asarray(signature(probe_series[SRC_MACHINE][bench]))
+            b = np.asarray(signature(probe_series[DST_MACHINE][bench]))
         except KeyError:
             missing.append(probe["name"])
             continue
@@ -99,8 +97,8 @@ def audit(library_path: Path, npz_root: Path, processed: Path, out_path: Path) -
         nearest_probe = np.zeros(0)
         redundant = []
 
-    all_pure = np.concatenate(pure_sigs, axis=0)
-    # distance scale of the full pure cloud
+    # The probe cloud is the reference scale now that the pure grid is gone.
+    all_pure = cloud
     if len(all_pure) > 1:
         sub = all_pure[:: max(1, len(all_pure) // 200)]
         dsub = np.linalg.norm(sub[:, None, :] - all_pure[None, :, :], axis=-1)
@@ -123,7 +121,7 @@ def audit(library_path: Path, npz_root: Path, processed: Path, out_path: Path) -
         "available": len(names),
         "missing": missing,
         "big_pairs": len(big_pairs),
-        "pure_configs_per_machine": {m: len(c) for m, c in pure.items()},
+        "pure_configs_per_machine": {m: len(c) for m, c in probe_series.items()},
         "pure_cloud_nn_distance_median": pure_scale,
         "probe_nearest_neighbor_min": float(nearest_probe.min())
         if len(nearest_probe)

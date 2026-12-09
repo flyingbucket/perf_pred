@@ -1,8 +1,9 @@
 """Probe library schema and selection helpers.
 
-The probe library is a *machine-level* set of named single-axis working points.
-``PROBE_SPECS`` is the current hard-coded choice; building or loading a library
-never selects automatically.  Selection auditing lives in ``audit``.
+The authoritative library is now *measured*: ``micro_adapter.build_probe_npz``
+writes ``probe_library.json`` from the single-kernel probe runs that were
+actually collected.  ``PROBE_SPECS`` is only a legacy fallback used when no
+collected library exists; it no longer selects rows out of a pure micro grid.
 """
 
 from __future__ import annotations

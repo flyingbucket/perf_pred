@@ -7,16 +7,15 @@ PERF_DATA=${PERF_DATA:-$HOME/CODE/perf_data}
 CONFIG=${CONFIG:-configs/transformer/end2end.toml}
 STAMP=${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
 # Widths must cover every [params.bins] value in CONFIG (plus 128 for the audit).
-PURE_BINS=${PURE_BINS:-32,64,128,1024}
 HYBRID_BINS=${HYBRID_BINS:-32,128,1024}
 
 echo "[1/6] process_raw"
 (cd "$PERF_DATA" && uv run python scripts/process_raw.py)
 echo "[2/6] copy processed"
 rsync -a "$PERF_DATA/data/processed/" data/processed/
-echo "[3/6] pure adapter"
+echo "[3/6] probe adapter"
 for m in magi_desktop magi_tp; do
-  uv run python -m perf_pred.data.micro_adapter pure --machine "$m" --out data/demo/micro_npz --bins "$PURE_BINS"
+  uv run python -m perf_pred.data.micro_adapter probe --machine "$m" --out data/demo/micro_npz --library data/demo/probe_library.json --bins "$HYBRID_BINS" --raw-root "$PERF_DATA/data/raw"
 done
 echo "[4/6] hybrid adapter"
 for m in magi_desktop magi_tp; do
