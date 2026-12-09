@@ -1,0 +1,85 @@
+"""Run configuration shared by every model family and pipeline.
+
+Field names are stable because a run's ``config.json`` is a frozen record of
+what produced a checkpoint.  The dataclass is intentionally a superset of the
+two current families; a config only supplies the keys its pair uses.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class RunCfg:
+    model: str = "transformer"
+    pipeline: str | None = None
+    slug: str = "end2end"
+    stamp: str | None = None
+    config_file: Path | None = None
+    run_root: Path = Path("experiments")
+
+    # shared training knobs
+    batch_size: int = 8
+    lr: float = 3e-4
+    weight_decay: float = 1e-2
+    lam: float = 0.1
+    seed: int = 42
+    bins: dict[str, int] = field(
+        default_factory=lambda: {
+            "hybrid": 1024,
+            "train": 1024,
+            "ref": 1024,
+            "test": 1024,
+            "probe": 64,
+        }
+    )
+    min_rows_per_bin: float = 2.0
+    npz: Path = Path("data/demo/micro_npz")
+    processed: Path = Path("data/processed")
+    library: Path = Path("data/demo/probe_library.json")
+    raw_desktop: Path = (
+        Path.home() / "CODE/perf_data/data/raw/magi_desktop/gcc16_native_base"
+    )
+    noise_benchmarks: tuple[str, ...] = ("505.mcf_r",)
+    modes: tuple[str, ...] | None = None
+
+    # transformer / staged_cv
+    stage_epochs: tuple[int, ...] = (30, 60, 90, 150)
+    stage_hybrid_frac: tuple[float, ...] = (1.0, 0.6, 0.3, 0.0)
+    stage2_lr: float = 1e-4
+    folds: int = 4
+    pretrain_sizes: tuple[str, ...] = ("train", "test")
+    min_pairs_per_size: int = 6
+    tokens: int = 256
+    patch: int = 4
+    d_model: int = 48
+    n_heads: int = 4
+    n_layers: int = 1
+    dropout: float = 0.05
+    warmup_epochs: int = 2
+    window: int = 0
+    stem_channels: int = 32
+    probe_hidden: int = 24
+
+    # cnn-film / single_loop
+    epochs: int = 150
+    aux_coef: float = 0.1
+    aux_epochs: int = 30
+    patience: int = 40
+
+
+@dataclass
+class Report:
+    path: str
+    history: dict = field(default_factory=dict)
+    metrics: dict = field(default_factory=dict)
+
+
+@dataclass
+class PipelineResult:
+    report: dict
+    markdown: str
+    history: dict = field(default_factory=dict)
+    metrics: dict = field(default_factory=dict)

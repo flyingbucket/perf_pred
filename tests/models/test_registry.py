@@ -71,7 +71,7 @@ def test_cnn_ranker_variant_builds_aux_and_returns_weights():
         "cond": torch.randn(2, 40),
         "probes": torch.rand(4, 7, 32),
     }
-    (pr, pd), signal = spec.forward(model, aux, batch, "ranker")
+    (pr, _pd), signal = spec.forward(model, aux, batch, "ranker")
     assert pr.shape == (2, 6, 128)
     assert signal.shape == (2, 4)
 

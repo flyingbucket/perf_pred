@@ -50,6 +50,14 @@ def test_config_splits_meta_and_params(tmp_path):
     assert cfg.processed == Path("data/x")
 
 
+def test_pipeline_is_a_meta_key(tmp_path):
+    path = tmp_path / "run.toml"
+    path.write_text('model = "cnn-film"\npipeline = "single_loop"\nslug = "x"\n')
+    meta, params = load_run_config(path)
+    assert meta["pipeline"] == "single_loop"
+    assert "pipeline" not in params
+
+
 def test_config_requires_model_and_slug(tmp_path):
     path = tmp_path / "run.toml"
     path.write_text('slug = "x"\n')

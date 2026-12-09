@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 import numpy as np
 import torch
@@ -53,7 +54,7 @@ def _pred_from_tensors(pr: Tensor, pd: Tensor) -> SimpleNamespace:
 
 
 def _mode_metrics(
-    spec: "ModelSpec", model, aux, mode: str, full: dict, pairs: list
+    spec: ModelSpec, model, aux, mode: str, full: dict, pairs: list
 ) -> dict:
     acc = []
     for i, p in enumerate(pairs):
@@ -211,7 +212,6 @@ def _cnn_aux_loss(aux, batch, signal, mode: str) -> Tensor | None:
 
 
 def _cnn_drop_test(model, aux, full, pairs, mode: str) -> dict:
-    n_probes = full["probes"].shape[0]
     full_rmse, top, bottom = [], [], []
     for i, p in enumerate(pairs):
         batch = slice_batch(full, i)

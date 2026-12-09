@@ -41,7 +41,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
-META_KEYS = ("model", "slug", "description")
+META_KEYS = ("model", "pipeline", "slug", "description")
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 

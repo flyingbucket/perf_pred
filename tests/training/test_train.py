@@ -9,14 +9,15 @@ import numpy as np
 import pytest
 
 from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
+from perf_pred.models.registry import MODELS
 from perf_pred.models.transformer import ProgressTransformer
-from perf_pred.training.train import (
-    RunCfg,
+from perf_pred.training.pipelines.staged_cv import (
     _make_optimizer,
     _validate_stages,
     _warmup_scale,
-    run,
 )
+from perf_pred.training.run_config import RunCfg
+from perf_pred.training.train import run
 
 
 def _series(seed: int, t: int = 32) -> ProgressSeries:
@@ -171,7 +172,7 @@ def test_probe_encoder_and_position_embedding_have_no_weight_decay(tmp_path):
         n_heads=cfg.n_heads,
         n_layers=cfg.n_layers,
     )
-    opt, _ = _make_optimizer(model, cfg)
+    opt, _ = _make_optimizer(MODELS["transformer"], model, cfg)
     decay = {id(p): g["weight_decay"] for g in opt.param_groups for p in g["params"]}
     for p in model.probe_enc.parameters():
         assert decay[id(p)] == 0.0
