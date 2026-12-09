@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 import torch
 
 from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
@@ -16,21 +17,21 @@ from perf_pred.training.datasets import (
 )
 
 
-def _series(seed: int) -> ProgressSeries:
+def _series(seed: int, t: int = 32) -> ProgressSeries:
     rng = np.random.default_rng(seed)
     return ProgressSeries(
-        rates=rng.uniform(1, 10, (7, 32)),
-        durations=np.full(32, 0.5),
+        rates=rng.uniform(1, 10, (7, t)),
+        durations=np.full(t, 0.5),
         i_total=1e10,
-        coverage=np.ones((7, 32)),
+        coverage=np.ones((7, t)),
         meta={},
     )
 
 
-def _pair(i: int) -> Pair:
+def _pair(i: int, t: int = 32) -> Pair:
     return Pair(
-        src=_series(i),
-        dst=_series(i + 100),
+        src=_series(i, t),
+        dst=_series(i + 100, t),
         cond=np.arange(40.0),
         benchmark=f"bench{i % 2}",
         size="ref" if i % 2 == 0 else "test",
@@ -115,3 +116,10 @@ def test_normalize_cond_keeps_constant_pattern():
     a = normalize_cond(np.array([1.0, 2.0, 4.0, 8.0]))
     b = normalize_cond(np.array([1.0, 2.0, 4.0, 8.0]))
     assert np.allclose(a, b) and np.abs(a).sum() > 0 and abs(a.mean()) < 1e-9
+
+
+def test_collate_rejects_mixed_series_widths():
+    narrow = PairDataset([_pair(0, 32)], condition_vector(), probes=_probes())
+    wide = PairDataset([_pair(1, 64)], condition_vector(), probes=_probes())
+    with pytest.raises(ValueError, match="mixes series widths"):
+        collate([narrow[0], wide[0]])

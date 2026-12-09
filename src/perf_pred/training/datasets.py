@@ -121,6 +121,13 @@ def collate(samples: list[dict[str, Tensor]]) -> dict[str, Tensor]:
     """Stack per-sample tensors; keep the shared probe bank in one copy."""
     if not samples:
         return {}
+    widths = {int(s["x"].shape[-1]) for s in samples if "x" in s}
+    if len(widths) > 1:
+        raise ValueError(
+            f"batch mixes series widths {sorted(widths)}; a batch must be "
+            "equal-width. Set the same bins value for every size read by one "
+            "pipeline (train/ref/test), or split by width before collating."
+        )
     batch = {
         k: torch.stack([s[k] for s in samples]) for k in _STACKED if k in samples[0]
     }
