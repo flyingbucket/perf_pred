@@ -158,3 +158,14 @@ def loader(
 def full_batch(dataset: Dataset) -> dict[str, Tensor]:
     """Whole dataset as one batch, for evaluation and early stopping."""
     return collate([dataset[i] for i in range(len(dataset))])
+
+
+def slice_batch(batch: dict[str, Tensor], i: int) -> dict[str, Tensor]:
+    """One sample of a full batch; the probe bank stays whole."""
+    out = {
+        k: v[i : i + 1]
+        for k, v in batch.items()
+        if k in ("x", "cond", "gr", "gd", "mask")
+    }
+    out["probes"] = batch["probes"]
+    return out
