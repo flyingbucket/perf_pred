@@ -97,24 +97,21 @@ def audit(library_path: Path, npz_root: Path, processed: Path, out_path: Path) -
         nearest_probe = np.zeros(0)
         redundant = []
 
-    # The probe cloud is the reference scale now that the pure grid is gone.
-    all_pure = cloud
-    if len(all_pure) > 1:
-        sub = all_pure[:: max(1, len(all_pure) // 200)]
-        dsub = np.linalg.norm(sub[:, None, :] - all_pure[None, :, :], axis=-1)
-        dsub[np.arange(len(sub)), np.arange(len(sub))] = np.inf
-        pure_nn = dsub.min(axis=1)
-        pure_scale = float(np.median(pure_nn))
+    # Median nearest-neighbour spacing of the probe cloud.  The pure grid is
+    # retired, so this is the distance scale coverage is measured against.
+    if len(cloud) > 1:
+        dm_spacing = np.linalg.norm(cloud[:, None, :] - cloud[None, :, :], axis=-1)
+        np.fill_diagonal(dm_spacing, np.inf)
+        pure_scale = float(np.median(dm_spacing.min(axis=1)))
     else:
         pure_scale = 0.0
 
     big_std = np.stack(apply_signature_stats(big_src, stats))
     if len(names):
         d_probe = _nearest(big_std, cloud)
-        d_pure = _nearest(big_std, all_pure)
-        coverage_ratio = d_probe / np.maximum(d_pure, 1e-8)
+        coverage_ratio = d_probe / max(pure_scale, 1e-8)
     else:
-        d_probe = d_pure = coverage_ratio = np.array([np.inf])
+        d_probe = coverage_ratio = np.array([np.inf])
 
     summary = {
         "probes": len(probes),
@@ -134,7 +131,7 @@ def audit(library_path: Path, npz_root: Path, processed: Path, out_path: Path) -
         "coverage_ratio_mean": float(coverage_ratio.mean()),
         "coverage_ratio_p90": float(np.percentile(coverage_ratio, 90)),
         "big_to_probe_distance_mean": float(d_probe.mean()),
-        "big_to_pure_distance_mean": float(d_pure.mean()),
+        "probe_spacing_median": pure_scale,
         "machine_gap_by_probe": machine_gap,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
