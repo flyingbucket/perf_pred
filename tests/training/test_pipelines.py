@@ -11,7 +11,7 @@ import pytest
 from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
 from perf_pred.training.pipelines import PIPELINES, get_pipeline
 from perf_pred.training.run_config import RunCfg
-from perf_pred.training.train import run
+from perf_pred.training.train import run as train_run
 
 
 def _series(seed: int, t: int = 32) -> ProgressSeries:
@@ -96,20 +96,35 @@ def test_unknown_pipeline_lists_valid_names():
 
 def test_cnn_rejects_a_transformer_pipeline(tmp_path):
     with pytest.raises(ValueError, match="does not support pipeline"):
-        run(tiny_cnn_cfg(tmp_path, pipeline="staged_cv"), data=_data())
+        train_run(tiny_cnn_cfg(tmp_path, pipeline="staged_cv"), data=_data())
 
 
 def test_cnn_run_defaults_to_its_own_trained_variants(tmp_path):
-    rep = run(tiny_cnn_cfg(tmp_path), data=_data())
+    rep = train_run(tiny_cnn_cfg(tmp_path), data=_data())
     assert set(rep.metrics) == {"identity", "affine", "scratch", "uniform", "ranker"}
     assert "attn" not in rep.metrics
 
 
 def test_cnn_run_writes_ranked_report(tmp_path):
-    run(tiny_cnn_cfg(tmp_path), data=_data())
+    train_run(tiny_cnn_cfg(tmp_path), data=_data())
     d = tmp_path / "experiments" / "cnn-film" / "20260101T000000Z-tiny"
     report = json.loads((d / "report.json").read_text())
     assert report["weights"]["n_probes"] == 4
     assert "drop_top_delta" in report["drop"]["ranker"]
     assert (d / "checkpoints" / "end2end_ranker.pt").exists()
     assert (d / "report.md").exists()
+
+
+def test_noise_floor_is_computed_once_and_injected(tmp_path, monkeypatch):
+    from perf_pred.training import train as train_mod
+
+    calls = []
+    sentinel = {"log1p_rmse": 0.123}
+    monkeypatch.setattr(
+        train_mod, "noise_floor", lambda cfg: calls.append(cfg) or sentinel
+    )
+    train_run(tiny_cnn_cfg(tmp_path), data=_data())
+    d = tmp_path / "experiments" / "cnn-film" / "20260101T000000Z-tiny"
+    report = json.loads((d / "report.json").read_text())
+    assert len(calls) == 1
+    assert report["noise_floor"] == sentinel

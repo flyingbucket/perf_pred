@@ -29,6 +29,7 @@ class RunContext:
     run_dir: Path
     writer: SummaryWriter
     run_meta: dict
+    noise: dict | None = None
 
 
 @dataclass(frozen=True)

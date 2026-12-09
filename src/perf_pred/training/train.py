@@ -26,6 +26,7 @@ from perf_pred.config import (
 )
 from perf_pred.models.registry import ModelSpec, get_model
 from perf_pred.training.data import load_data
+from perf_pred.training.noise import noise_floor
 from perf_pred.training.pipelines import PipelineSpec, RunContext, get_pipeline
 from perf_pred.training.run_config import PipelineResult, Report, RunCfg
 
@@ -55,6 +56,7 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
     run_meta = write_run_meta(run_dir, cfg, cfg.config_file)
     writer = SummaryWriter(log_dir=str(run_dir / "tb"))
     try:
+        noise = noise_floor(cfg)
         if data is None:
             data = load_data(
                 cfg,
@@ -69,6 +71,7 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
             run_dir=run_dir,
             writer=writer,
             run_meta=run_meta,
+            noise=noise,
         )
         result: PipelineResult = pipeline.run(ctx)
     finally:

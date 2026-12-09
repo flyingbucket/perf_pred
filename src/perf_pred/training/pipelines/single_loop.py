@@ -16,18 +16,14 @@ from pathlib import Path
 
 
 import numpy as np
-import polars as pl
 import torch
 
 from tqdm import tqdm
 
-from perf_pred.data.channels import CHANNELS
 from perf_pred.data.corpus import DST_MACHINE, SRC_MACHINE
 from perf_pred.data.dataset import pair_mask
-from perf_pred.data.progress import to_progress
 from perf_pred.data.schemas import Pair
 from perf_pred.models.baselines import fit_affine, identity
-from perf_pred.models.registry import _mode_metrics as _spec_mode_metrics
 from perf_pred.training.datasets import (
     PairDataset,
     condition_vector,
@@ -35,6 +31,7 @@ from perf_pred.training.datasets import (
     loader,
 )
 from perf_pred.training.losses import demo_loss
+from perf_pred.training.evaluation import mode_metrics
 from perf_pred.training.metrics import _pred_from_series, metrics
 from perf_pred.training.run_config import PipelineResult, RunCfg
 
@@ -266,45 +263,12 @@ def _train_mode(ctx, variant, split: dict) -> dict:
 # evaluation
 
 
-def _mode_metrics(spec, model, aux, mode, full, pairs) -> dict:
-    return _spec_mode_metrics(spec, model, aux, mode, full, pairs)
-
-
 def _drop_test(spec, model, aux, full, pairs, mode) -> dict:
     return spec.drop_test(model, aux, full, pairs, mode)
 
 
 def _weight_report(spec, model, aux, full, pairs, library, mode) -> dict:
     return spec.weight_report(model, aux, full, pairs, library, mode)
-
-
-def _noise_floor(cfg: RunCfg) -> dict | None:
-    acc = []
-    for bench in cfg.noise_benchmarks:
-        base = cfg.raw_desktop / bench / "ref"
-        if not base.exists():
-            continue
-
-        def single_runs(rep: str, base: Path = base) -> list[Path]:
-            return [
-                d
-                for d in sorted(base.glob(f"*_{rep}"))
-                if "rate_single" in d.name and (d / "stat.csv").exists()
-            ]
-
-        if not single_runs("r01") or not single_runs("r02"):
-            continue
-        dfs = {}
-        for rep in ("r01", "r02"):
-            dfs[rep] = pl.concat(
-                [pl.read_csv(d / "stat.csv") for d in single_runs(rep)]
-            )
-        a = to_progress(dfs["r01"], CHANNELS, cfg.bins["ref"])
-        b = to_progress(dfs["r02"], CHANNELS, cfg.bins["ref"])
-        acc.append(metrics(_pred_from_series(a), _pred_from_series(b), pair_mask(b)))
-    if not acc:
-        return None
-    return {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}
 
 
 # --------------------------------------------------------------------------- #
@@ -357,10 +321,10 @@ def run(ctx) -> PipelineResult:
         print(f"=== mode {name} ({mode_index}/{len(modes)}) ===", flush=True)
         out = _train_mode(ctx, variant, split)
         model, aux = out["model"], out["aux"]
-        rows[name] = _mode_metrics(
+        rows[name] = mode_metrics(
             spec, model, aux, variant.probes, b_test, split["b_test"]
         )
-        hybrid_test[name] = _mode_metrics(
+        hybrid_test[name] = mode_metrics(
             spec, model, aux, variant.probes, h_test, split["h_test"]
         )
         train[name] = out
@@ -386,7 +350,7 @@ def run(ctx) -> PipelineResult:
                 json.dumps(wrep, indent=2)
             )
 
-    noise = _noise_floor(cfg)
+    noise = ctx.noise
     audit = None
     audit_path = Path("data/demo/probe_audit.json")
     if audit_path.exists():

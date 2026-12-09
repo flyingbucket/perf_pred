@@ -28,7 +28,8 @@ import torch
 from perf_pred.config import build_cfg
 from perf_pred.data.dataset import pair_mask
 from perf_pred.models.baselines import fit_affine, identity
-from perf_pred.models.registry import _mode_metrics as _spec_mode_metrics, get_model
+from perf_pred.models.registry import get_model
+from perf_pred.training.evaluation import mode_metrics
 from perf_pred.training.datasets import (
     PairDataset,
     condition_vector,
@@ -178,7 +179,7 @@ def infer(run_dir: Path, out_dir: Path, source: str, modes: list[str]) -> dict:
         for mode in modes:
             model, aux = model_for(mode, fold)
             probe_mode = spec.variants[mode].probes if mode in spec.variants else mode
-            got = _spec_mode_metrics(spec, model, aux, probe_mode, full, [pair])
+            got = mode_metrics(spec, model, aux, probe_mode, full, [pair])
             rows.append(
                 {
                     "benchmark": pair.benchmark,
