@@ -39,3 +39,15 @@ VARIANTS: dict[str, Variant] = {
 
 BASELINES = tuple(v.name for v in VARIANTS.values() if v.baseline)
 TRAINED_VARIANTS = ("scratch", "uniform", "attn")
+
+# cnn-film keeps its own probe conditioning path; the transformer's ``attn``
+# variant must not leak into a cnn run.
+CNN_VARIANTS: dict[str, Variant] = {
+    "identity": Variant("identity", probes="off", baseline=True),
+    "affine": Variant("affine", probes="off", baseline=True),
+    "scratch": Variant("scratch", probes="off"),
+    "uniform": Variant("uniform", probes="uniform"),
+    "ranker": Variant("ranker", probes="ranker"),
+}
+CNN_BASELINES = tuple(v.name for v in CNN_VARIANTS.values() if v.baseline)
+CNN_TRAINED_VARIANTS = ("scratch", "uniform", "ranker")
