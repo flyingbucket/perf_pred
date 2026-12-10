@@ -45,7 +45,7 @@ def test_config_splits_meta_and_params(tmp_path):
     meta, params = load_run_config(path)
     assert meta == {
         "model": "cnn-film",
-        "pipeline": "single_loop",
+        "pipeline": "staged_cv",
         "slug": "x-1",
         "description": "d",
     }
@@ -57,9 +57,9 @@ def test_config_splits_meta_and_params(tmp_path):
 
 def test_pipeline_is_a_meta_key(tmp_path):
     path = tmp_path / "run.toml"
-    path.write_text('model = "cnn-film"\npipeline = "single_loop"\nslug = "x"\n')
+    path.write_text('model = "cnn-film"\npipeline = "staged_cv"\nslug = "x"\n')
     meta, params = load_run_config(path)
-    assert meta["pipeline"] == "single_loop"
+    assert meta["pipeline"] == "staged_cv"
     assert "pipeline" not in params
 
 
@@ -84,10 +84,25 @@ def test_unknown_pipeline_fails_at_config_load(tmp_path):
         load_run_config(path)
 
 
-def test_incompatible_pair_fails_at_config_load(tmp_path):
+def test_both_models_declare_the_same_pipeline(tmp_path):
+    for model in ("transformer", "cnn-film"):
+        path = tmp_path / f"{model}.toml"
+        path.write_text(f'model = "{model}"\nslug = "x"\n')
+        meta, _params = load_run_config(path)
+        assert meta["pipeline"] == "staged_cv"
+
+
+def test_cnn_still_accepts_single_loop(tmp_path):
     path = tmp_path / "run.toml"
-    path.write_text('model = "cnn-film"\npipeline = "staged_cv"\nslug = "x"\n')
-    with pytest.raises(ValueError, match="does not support pipeline.*single_loop"):
+    path.write_text('model = "cnn-film"\npipeline = "single_loop"\nslug = "x"\n')
+    meta, _params = load_run_config(path)
+    assert meta["pipeline"] == "single_loop"
+
+
+def test_transformer_rejects_single_loop(tmp_path):
+    path = tmp_path / "run.toml"
+    path.write_text('model = "transformer"\npipeline = "single_loop"\nslug = "x"\n')
+    with pytest.raises(ValueError, match="does not support pipeline.*staged_cv"):
         load_run_config(path)
 
 

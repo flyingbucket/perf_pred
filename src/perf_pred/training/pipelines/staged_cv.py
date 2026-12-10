@@ -1,8 +1,9 @@
 """staged_cv: hybrid pretraining, then benchmark-level k-fold ref CV.
 
-Transformer-only strategy.  The probe cross-attention is trained by the
-translation loss alone; there is no separate ranker and no auxiliary
-objective.
+Model-agnostic strategy.  The translator is trained by the translation loss;
+a model that supplies an auxiliary head (the cnn-film ranker) also receives
+that head's loss during the hybrid stage.  Fold splits come from
+``pipelines.splits`` so every model family sees the same held-out benchmarks.
 
 Stage 0 pretrains on hybrid pairs once per mode.  Every fold then runs the
 configured pretraining stages on hybrid plus non-held-out ``train``/``test``
@@ -41,6 +42,11 @@ from perf_pred.training.datasets import (
 from perf_pred.training.losses import demo_loss
 from perf_pred.training.evaluation import mode_metrics
 from perf_pred.training.metrics import _pred_from_series, metrics
+from perf_pred.training.pipelines.splits import (
+    cv_folds,
+    pretrain_subset,
+    split_three,
+)
 from perf_pred.training.run_config import PipelineResult, RunCfg
 
 
@@ -48,20 +54,11 @@ from perf_pred.training.run_config import PipelineResult, RunCfg
 # data
 
 
-def _split(items: list, n_test: int, n_val: int, seed: int):
-    rng = np.random.default_rng(seed)
-    order = list(rng.permutation(len(items)))
-    test = [items[i] for i in order[:n_test]]
-    val = [items[i] for i in order[n_test : n_test + n_val]]
-    train = [items[i] for i in order[n_test + n_val :]]
-    return train, val, test
-
-
 def _splits(cfg: RunCfg, data: dict) -> dict:
     hybrid = data["hybrid"]
     n_test = min(36, max(1, len(hybrid) // 5))
     n_val = min(24, max(1, len(hybrid) // 5))
-    h_train, h_val, h_test = _split(hybrid, n_test, n_val, cfg.seed)
+    h_train, h_val, h_test = split_three(hybrid, n_test, n_val, cfg.seed)
     if any(not x for x in (h_train, h_val, h_test)):
         raise SystemExit(
             f"hybrid split is empty (train/val/test = "
@@ -77,42 +74,28 @@ def _splits(cfg: RunCfg, data: dict) -> dict:
     }
 
 
-def _cv_folds(pairs: list[Pair], folds: int, seed: int):
-    """Benchmark-level folds so ref/test sizes of one program never straddle."""
-    benches = sorted({p.benchmark for p in pairs})
-    if folds < 2 or folds > len(benches):
-        raise SystemExit(
-            f"folds={folds} needs 2..{len(benches)} distinct big benchmarks"
-        )
-    rng = np.random.default_rng(seed)
-    order = list(rng.permutation(len(benches)))
-    chunks = np.array_split(order, folds)
-    out = []
-    for chunk in chunks:
-        test_b = {benches[int(i)] for i in chunk}
-        test = [p for p in pairs if p.benchmark in test_b]
-        train = [p for p in pairs if p.benchmark not in test_b]
-        out.append((train, test))
-    return out
-
-
 # --------------------------------------------------------------------------- #
 # tensors and modes
 
 
-def _forward(spec, model, batch: dict[str, torch.Tensor], mode: str, probe_mask=None):
-    return spec.forward(model, None, batch, mode, probe_mask)
+def _forward(
+    spec, model, aux, batch: dict[str, torch.Tensor], mode: str, probe_mask=None
+):
+    return spec.forward(model, aux, batch, mode, probe_mask)
 
 
-def _loss(spec, model, batch, mode, cfg: RunCfg):
-    (pr, pd), _ = _forward(spec, model, batch, mode)
+def _loss(spec, model, aux, batch, mode, cfg: RunCfg, lam_aux: float = 0.0):
+    (pr, pd), signal = _forward(spec, model, aux, batch, mode)
     loss, _, _ = demo_loss(
         pr, pd, batch["gr"], batch["gd"], lam=cfg.lam, weight=batch["mask"]
     )
+    aux_loss = spec.aux_loss(aux, batch, signal, mode)
+    if lam_aux > 0 and aux_loss is not None:
+        loss = loss + lam_aux * aux_loss
     return loss
 
 
-def _param_groups(spec, model):
+def _param_groups(spec, model, aux=None):
     """Keep weight decay away from the probe path.
 
     The probe path (cross-attention projections, probe encoder, positional
@@ -120,14 +103,14 @@ def _param_groups(spec, model):
     pulls the query/key projections to zero, which makes attention uniform
     before it can learn a selection.
     """
-    no_decay = spec.no_decay(model, None)
+    no_decay = spec.no_decay(model, aux)
     ids = {id(p) for p in no_decay}
-    main = [p for p in spec.parameters(model, None) if id(p) not in ids]
+    main = [p for p in spec.parameters(model, aux) if id(p) not in ids]
     return main, no_decay
 
 
-def _make_optimizer(spec, model, cfg: RunCfg, lr: float | None = None):
-    main, no_decay = _param_groups(spec, model)
+def _make_optimizer(spec, model, cfg: RunCfg, lr: float | None = None, aux=None):
+    main, no_decay = _param_groups(spec, model, aux)
     groups = [{"params": main, "weight_decay": cfg.weight_decay}]
     if no_decay:
         groups.append({"params": no_decay, "weight_decay": 0.0})
@@ -141,12 +124,14 @@ def _warmup_scale(epoch: int, warmup_epochs: int) -> float:
     return min(1.0, (epoch + 1) / warmup_epochs)
 
 
-def _attention(spec, model, batch, probe_mask=None):
-    """Mean probe attention over bins for one sample: (L,)."""
-    (_, _), attn = _forward(spec, model, batch, "attn", probe_mask)
-    if attn is None:
-        raise ValueError("attention is only available in attn mode")
-    return attn.mean(dim=1)[0]
+def _probe_weights(spec, model, aux, batch, mode: str):
+    """Per-sample probe distribution: (B, L) for attention and ranker modes."""
+    (_, _), signal = _forward(spec, model, aux, batch, mode)
+    if signal is None:
+        return None
+    if mode == "attn":
+        return signal.mean(dim=1)
+    return signal
 
 
 def _cycle(loader_):
@@ -181,6 +166,7 @@ def _fit_stage(
     cfg: RunCfg,
     spec: ModelSpec,
     model,
+    aux,
     variant,
     hybrid_ds: PairDataset | None,
     big_ds: PairDataset | None,
@@ -191,9 +177,10 @@ def _fit_stage(
     tag: str,
     stage: int = 0,
     h_val_ds: PairDataset | None = None,
+    aux_start_epoch: int = 0,
 ) -> dict:
     """Train one stage, mixing hybrid and big batches by ``hybrid_frac``."""
-    opt, params = _make_optimizer(spec, model, cfg, lr=lr)
+    opt, params = _make_optimizer(spec, model, cfg, lr=lr, aux=aux)
     steps = math.ceil(len(hybrid_ds) / cfg.batch_size) if hybrid_ds is not None else 0
     if big_ds is not None:
         steps = max(steps, math.ceil(len(big_ds) / cfg.batch_size))
@@ -216,9 +203,17 @@ def _fit_stage(
     for epoch in range(epochs):
         t_epoch = time.perf_counter()
         epoch_lr = lr * _warmup_scale(epoch, cfg.warmup_epochs)
+        lam_aux = (
+            cfg.aux_coef
+            * max(0.0, 1.0 - (aux_start_epoch + epoch) / max(1, cfg.aux_epochs))
+            if aux is not None
+            else 0.0
+        )
         for group in opt.param_groups:
             group["lr"] = epoch_lr
         model.train()
+        if aux is not None:
+            aux.train()
         hgen = (
             _cycle(
                 loader(
@@ -256,7 +251,7 @@ def _fit_stage(
         for step in bar:
             use_hybrid = step < hybrid_steps
             batch = next(hgen) if use_hybrid else next(bgen)
-            loss = _loss(spec, model, batch, variant.probes, cfg)
+            loss = _loss(spec, model, aux, batch, variant.probes, cfg, lam_aux)
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
@@ -272,13 +267,15 @@ def _fit_stage(
         hv = None
         ent = None
         model.eval()
+        if aux is not None:
+            aux.eval()
         if h_val_b is not None:
             with torch.no_grad():
-                hv = float(_loss(spec, model, h_val_b, variant.probes, cfg))
-            if variant.probes == "attn":
+                hv = float(_loss(spec, model, aux, h_val_b, variant.probes, cfg))
+            if variant.probes == "attn" or aux is not None:
                 with torch.no_grad():
-                    (_, _), attn = _forward(spec, model, h_val_b, "attn")
-                ent = float(-(attn * torch.log(attn + 1e-8)).sum(-1).mean())
+                    w = _probe_weights(spec, model, aux, h_val_b, variant.probes)
+                ent = float(-(w * torch.log(w + 1e-8)).sum(-1).mean())
         htrain = hsum / max(1, hsteps * cfg.batch_size)
         btrain = bsum / max(1, bsteps * cfg.batch_size)
         writer.add_scalar(f"{tag}/{variant.name}/lr", epoch_lr, epoch)
@@ -296,6 +293,7 @@ def _fit_stage(
                 "big_train": btrain if bsteps else None,
                 "hybrid_val": hv,
                 "lr": epoch_lr,
+                "aux": lam_aux,
                 "probe_entropy": ent,
                 "hybrid_steps": hsteps,
                 "big_steps": bsteps,
@@ -313,20 +311,27 @@ def _fit_stage(
             line += f" | H {ent:.3f}"
         print(f"{line} | {elapsed:.1f}s", flush=True)
     model.eval()
+    if aux is not None:
+        aux.eval()
     print(f"[{variant.name}] {tag} done: {len(history)} epochs", flush=True)
-    return {"model": model, "epochs_run": len(history), "history": history}
+    return {
+        "model": model,
+        "aux": aux,
+        "epochs_run": len(history),
+        "history": history,
+    }
 
 
 # --------------------------------------------------------------------------- #
 # evaluation
 
 
-def _drop_test(spec, model, full, pairs, mode) -> dict:
-    return spec.drop_test(model, None, full, pairs, mode)
+def _drop_test(spec, model, aux, full, pairs, mode) -> dict:
+    return spec.drop_test(model, aux, full, pairs, mode)
 
 
-def _weight_report(spec, model, full, pairs, library, mode) -> dict:
-    return spec.weight_report(model, None, full, pairs, library, mode)
+def _weight_report(spec, model, aux, full, pairs, library, mode) -> dict:
+    return spec.weight_report(model, aux, full, pairs, library, mode)
 
 
 # --------------------------------------------------------------------------- #
@@ -336,11 +341,6 @@ def _weight_report(spec, model, full, pairs, library, mode) -> dict:
 def _weighted_mean(rows: list[dict], key: str) -> float:
     total = sum(r["n_test"] for r in rows)
     return sum(r["metrics"][key] * r["n_test"] for r in rows) / total
-
-
-def _pretrain_subset(use: list[Pair], sizes: list[str], held: set[str]) -> list[Pair]:
-    """Pairs a fold may pretrain on: right size, benchmark not held out."""
-    return [p for p in use if p.size in sizes and p.benchmark not in held]
 
 
 def _pretrain_provenance(pairs: list[Pair]) -> dict:
@@ -372,7 +372,7 @@ def run(ctx) -> PipelineResult:
     skipped = [s for s in cfg.pretrain_sizes if s not in pretrain_sizes]
     use = [p for p in split["big"] if p.size == "ref" or p.size in pretrain_sizes]
     ref = [p for p in use if p.size == "ref"]
-    folds = _cv_folds(ref, cfg.folds, cfg.seed)
+    folds = cv_folds(ref, cfg.folds, cfg.seed)
     h_tr_ds = PairDataset(
         split["h_train"], cond, probes=probes, library=split["library"]
     )
@@ -386,7 +386,7 @@ def run(ctx) -> PipelineResult:
         for fold_index, (fold_train_ref, fold_test_ref) in enumerate(folds):
             fold_acc = []
             held = {p.benchmark for p in fold_test_ref}
-            fold_pre = _pretrain_subset(use, pretrain_sizes, held)
+            fold_pre = pretrain_subset(use, pretrain_sizes, held)
             for p in fold_test_ref:
                 pair = Pair(
                     src=p.src,
@@ -443,10 +443,12 @@ def run(ctx) -> PipelineResult:
         if not variant.trainable:
             continue
         print(f"=== mode {name} ({mode_index}/{len(modes)}) ===", flush=True)
+        aux = spec.build_aux(cfg, variant, probes.shape[0])
         out = _fit_stage(
             cfg,
             spec,
             spec.build(cfg, variant),
+            aux,
             variant,
             h_tr_ds,
             None,
@@ -458,24 +460,27 @@ def run(ctx) -> PipelineResult:
             stage=0,
             h_val_ds=h_val_ds,
         )
-        base_model = out["model"]
+        base_model, base_aux = out["model"], out["aux"]
         torch.save(
-            {"model": base_model.state_dict()},
+            spec.checkpoint(base_model, base_aux),
             run_dir / "checkpoints" / f"end2end_{name}.pt",
         )
 
         fold_rows = []
         for fold_index, (fold_train_ref, fold_test_ref) in enumerate(folds):
             model = copy.deepcopy(base_model)
+            fold_aux = copy.deepcopy(base_aux)
             held = {p.benchmark for p in fold_test_ref}
-            fold_pre = _pretrain_subset(use, pretrain_sizes, held)
+            fold_pre = pretrain_subset(use, pretrain_sizes, held)
             history = []
+            aux_epoch = out["epochs_run"]
             for s in range(1, len(cfg.stage_epochs) - 1):
                 ds = PairDataset(fold_pre, cond, probes=probes) if fold_pre else None
                 got = _fit_stage(
                     cfg,
                     spec,
                     model,
+                    fold_aux,
                     variant,
                     h_tr_ds,
                     ds,
@@ -486,15 +491,18 @@ def run(ctx) -> PipelineResult:
                     f"fold{fold_index}/stage{s}",
                     stage=s,
                     h_val_ds=h_val_ds,
+                    aux_start_epoch=aux_epoch,
                 )
-                model = got["model"]
+                model, fold_aux = got["model"], got["aux"]
                 history += got["history"]
+                aux_epoch += got["epochs_run"]
             ref_ds = PairDataset(fold_train_ref, cond, probes=probes)
             last = len(cfg.stage_epochs) - 1
             got = _fit_stage(
                 cfg,
                 spec,
                 model,
+                fold_aux,
                 variant,
                 None,
                 ref_ds,
@@ -504,8 +512,9 @@ def run(ctx) -> PipelineResult:
                 writer,
                 f"fold{fold_index}/stage{last}",
                 stage=last,
+                aux_start_epoch=aux_epoch,
             )
-            model = got["model"]
+            model, fold_aux = got["model"], got["aux"]
             history += got["history"]
             batch = full_batch(PairDataset(fold_test_ref, cond, probes=probes))
             fold_rows.append(
@@ -517,13 +526,13 @@ def run(ctx) -> PipelineResult:
                     "test_benchmarks": sorted({p.benchmark for p in fold_test_ref}),
                     **_pretrain_provenance(fold_pre),
                     "metrics": mode_metrics(
-                        spec, model, None, variant.probes, batch, fold_test_ref
+                        spec, model, fold_aux, variant.probes, batch, fold_test_ref
                     ),
                     "history": history,
                 }
             )
             torch.save(
-                {"model": model.state_dict()},
+                spec.checkpoint(model, fold_aux),
                 run_dir / "checkpoints" / f"fold{fold_index}_{name}.pt",
             )
 
@@ -544,17 +553,31 @@ def run(ctx) -> PipelineResult:
         cv[name] = fold_rows
         all_ref = full_batch(PairDataset(ref, cond, probes=probes))
         hybrid_test[name] = mode_metrics(
-            spec, base_model, None, variant.probes, h_test, split["h_test"]
+            spec, base_model, base_aux, variant.probes, h_test, split["h_test"]
         )
         train[name] = out
-        if variant.probes == "attn":
-            drops[name] = _drop_test(spec, base_model, all_ref, ref, variant.probes)
+        if variant.probes == "attn" or base_aux is not None:
+            drops[name] = _drop_test(
+                spec, base_model, base_aux, all_ref, ref, variant.probes
+            )
             wrep = _weight_report(
-                spec, base_model, all_ref, ref, split["library"], variant.probes
+                spec,
+                base_model,
+                base_aux,
+                all_ref,
+                ref,
+                split["library"],
+                variant.probes,
             )
             (run_dir / "checkpoints" / "probe_weights.json").write_text(
                 json.dumps(wrep, indent=2)
             )
+
+    weight_mode = None
+    for preferred in ("attn", "ranker"):
+        if preferred in train:
+            weight_mode = preferred
+            break
 
     noise = ctx.noise
     audit = None
@@ -588,6 +611,8 @@ def run(ctx) -> PipelineResult:
                 ],
             },
             "probe_missing": split.get("probe_missing", []),
+            "aux_coef": cfg.aux_coef,
+            "aux_epochs": cfg.aux_epochs,
         },
         "stage0": {
             name: {
@@ -602,13 +627,14 @@ def run(ctx) -> PipelineResult:
         "drop": drops,
         "weights": _weight_report(
             spec,
-            train["attn"]["model"],
+            train[weight_mode]["model"],
+            train[weight_mode].get("aux"),
             full_batch(PairDataset(ref, cond, probes=probes)),
             ref,
             split["library"],
-            "attn",
+            spec.variants[weight_mode].probes,
         )
-        if "attn" in train
+        if weight_mode
         else None,
         "noise_floor": noise,
         "audit": audit,
@@ -632,7 +658,7 @@ def markdown(r: dict) -> str:
         "shape_kl",
     ]
     lines = [
-        "# End-to-end probe-attention transformer report",
+        f"# End-to-end staged CV report: {r['model']}",
         "",
         f"run_id: {r['run_id']}",
         f"model: {r['model']}/{r['slug']}"

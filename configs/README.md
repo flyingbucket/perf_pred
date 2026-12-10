@@ -12,10 +12,14 @@ Every other key maps to a field of `RunCfg` in
 
 Declared `(model, pipeline)` pairs:
 
-| model | pipeline |
+| model | pipelines |
 |---|---|
 | `transformer` | `staged_cv` |
-| `cnn-film` | `single_loop` |
+| `cnn-film` | `staged_cv` (default), `single_loop` |
+
+Both end-to-end configs select `staged_cv`, so their folds and metrics are
+directly comparable; only the network architecture differs.  `single_loop`
+stays registered as the CNN's original early-stop strategy.
 
 A model rejects any pipeline outside its allowed set at config load.
 

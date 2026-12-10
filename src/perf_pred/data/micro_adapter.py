@@ -27,6 +27,7 @@ from pathlib import Path
 import polars as pl
 
 from perf_pred.data.channels import CHANNELS
+from perf_pred.data.events import norm_event
 from perf_pred.data.layout import DEFAULT_LAYOUT
 from perf_pred.data.npz_io import write_progress
 from perf_pred.data.progress import progress_from_parquet
@@ -171,6 +172,16 @@ def _probe_doc_from_raw(raw_dir: Path, machine: str, bench: str) -> dict:
     return {}
 
 
+def _incomplete_channels(df: pl.DataFrame) -> list[str]:
+    """Channels with no enabled samples; a probe series needs all of them."""
+    seen = {
+        norm_event(ev)
+        for ev, enabled in zip(df["event"], df["enabled_ns"])
+        if enabled and enabled > 0
+    }
+    return [c for c in CHANNELS if c not in seen]
+
+
 def build_probe_npz(
     processed_dir: Path,
     out_dir: Path,
@@ -183,13 +194,16 @@ def build_probe_npz(
 
     The collected probes *are* the library: every probe the collector ran has
     exactly one npz and one library entry, so no probe index can drift from
-    what was measured.
+    what was measured.  A probe whose event groups did not all survive
+    collection is reported in ``skipped_incomplete`` and left out of the
+    library, because a probe series has to span all channels.
     """
     target = out_dir / machine
     target.mkdir(parents=True, exist_ok=True)
     probes: list[dict] = []
     n = 0
     missing: list[str] = []
+    incomplete: list[dict] = []
     for f in sorted((processed_dir / machine).glob("probe_*_r_micro.parquet")):
         m = _PROBE_RE.match(f.stem)
         if not m:
@@ -197,6 +211,10 @@ def build_probe_npz(
         name = m.group("name")
         bench = f"probe_{name}_r"
         df = pl.read_parquet(f)
+        missing_channels = _incomplete_channels(df)
+        if missing_channels:
+            incomplete.append({"bench": bench, "missing_channels": missing_channels})
+            continue
         series = {t: progress_from_parquet(df, CHANNELS, t) for t in bins}
         doc = _probe_doc_from_raw(raw_dir, machine, bench) if raw_dir else {}
         if not doc:
@@ -243,6 +261,7 @@ def build_probe_npz(
         "out": str(target),
         "library": str(library_path) if library_path else None,
         "missing_probe_json": missing,
+        "skipped_incomplete": incomplete,
     }
 
 

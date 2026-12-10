@@ -140,3 +140,52 @@ def test_build_probe_npz_and_library(tmp_path):
     assert document["n"] == 1
     assert document["probes"][0]["bench"] == "probe_chase_l1_r"
     assert document["functions"] == ["chase"]
+
+
+def test_probe_with_a_missing_event_group_is_skipped(tmp_path):
+    proc = tmp_path / "processed" / "magi_desktop"
+    proc.mkdir(parents=True)
+    t0 = 1_000_000_000
+    rows = []
+    for group, evs in [
+        ("cache", CHANNELS[4:6]),
+        ("tlb", CHANNELS[6:]),
+    ]:
+        for ev in evs:
+            for j in range(20):
+                rows.append(
+                    {
+                        "machine": "magi_desktop",
+                        "spec_config": "stress_probe",
+                        "benchmark": "probe_chase_llc_r",
+                        "size": "micro",
+                        "run_id": f"b_micro_{group}_r01",
+                        "event_group": group,
+                        "timestamp_mono_ns": t0 + j * 100_000_000,
+                        "event": ev,
+                        "value": 1000,
+                        "unit": "",
+                        "enabled_ns": 100_000_000,
+                        "running_ns": 100_000_000,
+                        "enabled_pct": 100.0,
+                    }
+                )
+    pl.DataFrame(rows).write_parquet(proc / "probe_chase_llc_r_micro.parquet")
+    out = tmp_path / "npz"
+    lib = tmp_path / "library.json"
+    res = build_probe_npz(
+        tmp_path / "processed",
+        out,
+        "magi_desktop",
+        bins=(32, 128),
+        library_path=lib,
+    )
+    assert res["configs"] == 0
+    assert res["skipped_incomplete"] == [
+        {
+            "bench": "probe_chase_llc_r",
+            "missing_channels": CHANNELS[:4],
+        }
+    ]
+    assert not (out / "magi_desktop" / "probe_chase_llc.npz").exists()
+    assert not lib.exists()

@@ -1,4 +1,11 @@
-"""CNN family: FiLM translator with an optional probe ranker."""
+"""CNN family: FiLM translator with an optional probe ranker.
+
+``end2end.toml`` trains it with the shared ``staged_cv`` pipeline; the older
+``single_loop`` strategy stays available for early-stop runs.  The ranker's
+composition cross-entropy is the family's auxiliary loss; ``staged_cv``
+applies it during hybrid pretraining and anneals it to zero before the
+ref-only stage.
+"""
 
 from __future__ import annotations
 
@@ -57,7 +64,7 @@ def _forward(model, aux, batch, mode: str, probe_mask=None) -> Prediction:
 
 
 def _aux_loss(aux, batch, signal, mode: str) -> Tensor | None:
-    if mode != "ranker" or signal is None:
+    if mode != "ranker" or signal is None or "target" not in batch:
         return None
     return -(batch["target"] * torch.log(signal + 1e-8)).sum(-1).mean()
 
@@ -133,8 +140,8 @@ def _load(cfg: Any, variant: Variant, n_probes: int, state: dict):
 
 CNN_SPEC = ModelSpec(
     name="cnn-film",
-    default_pipeline="single_loop",
-    allowed_pipelines=frozenset({"single_loop"}),
+    default_pipeline="staged_cv",
+    allowed_pipelines=frozenset({"staged_cv", "single_loop"}),
     variants=CNN_VARIANTS,
     baselines=CNN_BASELINES,
     trained_variants=CNN_TRAINED_VARIANTS,

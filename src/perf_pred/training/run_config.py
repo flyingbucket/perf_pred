@@ -45,7 +45,7 @@ class RunCfg:
     noise_benchmarks: tuple[str, ...] = ("505.mcf_r",)
     modes: tuple[str, ...] | None = None
 
-    # transformer / staged_cv
+    # staged_cv (shared four-fold protocol)
     stage_epochs: tuple[int, ...] = (30, 60, 90, 150)
     stage_hybrid_frac: tuple[float, ...] = (1.0, 0.6, 0.3, 0.0)
     stage2_lr: float = 1e-4
@@ -63,10 +63,12 @@ class RunCfg:
     stem_channels: int = 32
     probe_hidden: int = 24
 
-    # cnn-film / single_loop
-    epochs: int = 150
+    # cnn-film ranker auxiliary loss (single_loop and staged_cv)
     aux_coef: float = 0.1
     aux_epochs: int = 30
+
+    # single_loop early stop
+    epochs: int = 150
     patience: int = 40
 
 

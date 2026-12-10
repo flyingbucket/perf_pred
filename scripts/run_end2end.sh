@@ -6,8 +6,8 @@ cd "$(dirname "$0")/.."
 PERF_DATA=${PERF_DATA:-$HOME/CODE/perf_data}
 CONFIG=${CONFIG:-configs/transformer/end2end.toml}
 STAMP=${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
-# Widths must cover every [params.bins] value in CONFIG (plus 128 for the audit).
-HYBRID_BINS=${HYBRID_BINS:-32,128,1024}
+# Widths must cover every [params.bins] value in CONFIG (plus 32/128 for the audit).
+HYBRID_BINS=${HYBRID_BINS:-32,64,128,1024}
 
 echo "[1/6] process_raw"
 (cd "$PERF_DATA" && uv run python scripts/process_raw.py)

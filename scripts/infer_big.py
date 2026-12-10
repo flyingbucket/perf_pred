@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Per-benchmark inference for one transformer run.
+"""Per-benchmark inference for one ``staged_cv`` run (either model family).
 
 Policy ``fold`` (default) is honest cross-validation: each big program is
 scored with the fold checkpoint that held its benchmark out.  Policy
@@ -215,13 +215,21 @@ def main() -> None:
     ap.add_argument("--run", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--source", choices=("fold", "stage0", "stage1"), default="fold")
-    ap.add_argument("--modes", default="scratch,uniform,attn")
+    ap.add_argument(
+        "--modes",
+        default=None,
+        help="comma-separated variants; defaults to the model's trained variants",
+    )
     args = ap.parse_args()
 
     run_dir = args.run.resolve()
     cfg = _load_cfg(run_dir)
     out_dir = args.out or Path("experiments/infer") / cfg.model / run_dir.name
-    modes = [m.strip() for m in args.modes.split(",") if m.strip()]
+    modes = (
+        [m.strip() for m in args.modes.split(",") if m.strip()]
+        if args.modes
+        else list(get_model(cfg.model).trained_variants)
+    )
     payload = infer(run_dir, out_dir, args.source, modes)
     print(f"wrote {len(payload['rows'])} rows to {out_dir}")
 

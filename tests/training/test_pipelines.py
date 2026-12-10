@@ -1,4 +1,4 @@
-"""Pipeline registry and the cnn single_loop route."""
+"""Pipeline registry and the two training routes, both model families."""
 
 from __future__ import annotations
 
@@ -69,12 +69,17 @@ def _data() -> dict:
 def tiny_cnn_cfg(tmp_path: Path, **kw) -> RunCfg:
     base = {
         "model": "cnn-film",
-        "pipeline": "single_loop",
+        "pipeline": "staged_cv",
         "slug": "tiny",
         "stamp": "20260101T000000Z",
-        "epochs": 1,
+        "stage_epochs": (1, 1, 1),
+        "stage_hybrid_frac": (1.0, 0.5, 0.0),
+        "folds": 2,
         "batch_size": 4,
-        "patience": 2,
+        "warmup_epochs": 0,
+        "min_pairs_per_size": 1,
+        "aux_coef": 0.1,
+        "aux_epochs": 30,
         "bins": {"hybrid": 32, "train": 32, "ref": 32, "test": 32, "probe": 32},
         "run_root": tmp_path / "experiments",
     }
@@ -84,9 +89,10 @@ def tiny_cnn_cfg(tmp_path: Path, **kw) -> RunCfg:
 
 def test_pipeline_registry_names_both_strategies():
     assert set(PIPELINES) == {"staged_cv", "single_loop"}
+    assert PIPELINES["staged_cv"].data_sizes == ("ref", "train", "test")
+    assert PIPELINES["staged_cv"].gate_on_bins is True
     assert PIPELINES["single_loop"].data_sizes == ("ref", "test")
     assert PIPELINES["single_loop"].gate_on_bins is False
-    assert PIPELINES["staged_cv"].data_sizes == ("ref", "train", "test")
 
 
 def test_unknown_pipeline_lists_valid_names():
@@ -94,15 +100,22 @@ def test_unknown_pipeline_lists_valid_names():
         get_pipeline("missing")
 
 
-def test_cnn_rejects_a_transformer_pipeline(tmp_path):
-    with pytest.raises(ValueError, match="does not support pipeline"):
-        train_run(tiny_cnn_cfg(tmp_path, pipeline="staged_cv"), data=_data())
+def test_cnn_can_still_run_single_loop(tmp_path):
+    cfg = tiny_cnn_cfg(tmp_path, pipeline="single_loop", epochs=1, patience=2)
+    rep = train_run(cfg, data=_data())
+    assert {"scratch", "uniform", "ranker"} <= set(rep.metrics)
+    d = tmp_path / "experiments" / "cnn-film" / "20260101T000000Z-tiny"
+    report = json.loads((d / "report.json").read_text())
+    assert set(report["train"]) == {"scratch", "uniform", "ranker"}
+    assert (d / "checkpoints" / "end2end_ranker.pt").exists()
+    assert (d / "report.md").exists()
 
 
 def test_cnn_run_defaults_to_its_own_trained_variants(tmp_path):
     rep = train_run(tiny_cnn_cfg(tmp_path), data=_data())
-    assert set(rep.metrics) == {"identity", "affine", "scratch", "uniform", "ranker"}
+    assert {"identity", "affine", "scratch", "uniform", "ranker"} <= set(rep.metrics)
     assert "attn" not in rep.metrics
+    assert "ranker_std" in rep.metrics
 
 
 def test_cnn_run_writes_ranked_report(tmp_path):
@@ -112,6 +125,8 @@ def test_cnn_run_writes_ranked_report(tmp_path):
     assert report["weights"]["n_probes"] == 4
     assert "drop_top_delta" in report["drop"]["ranker"]
     assert (d / "checkpoints" / "end2end_ranker.pt").exists()
+    assert (d / "checkpoints" / "fold0_ranker.pt").exists()
+    assert len(report["folds"]["ranker"]) == 2
     assert (d / "report.md").exists()
 
 

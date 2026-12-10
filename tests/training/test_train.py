@@ -103,6 +103,27 @@ def tiny_cfg(tmp_path: Path, **kw) -> RunCfg:
     return RunCfg(**base)
 
 
+def tiny_cnn_cfg(tmp_path: Path, **kw) -> RunCfg:
+    base = {
+        "model": "cnn-film",
+        "pipeline": "staged_cv",
+        "slug": "tiny",
+        "stamp": "20260101T000000Z",
+        "stage_epochs": (1, 1, 1),
+        "stage_hybrid_frac": (1.0, 0.5, 0.0),
+        "folds": 2,
+        "batch_size": 4,
+        "warmup_epochs": 0,
+        "min_pairs_per_size": 1,
+        "aux_coef": 0.1,
+        "aux_epochs": 30,
+        "bins": {"hybrid": 32, "train": 32, "ref": 32, "test": 32, "probe": 32},
+        "run_root": tmp_path / "experiments",
+    }
+    base.update(kw)
+    return RunCfg(**base)
+
+
 def _report(tmp_path: Path) -> dict:
     d = tmp_path / "experiments" / "transformer" / "20260101T000000Z-tiny"
     return json.loads((d / "report.json").read_text())
@@ -262,3 +283,25 @@ def test_small_pretrain_size_is_skipped(tmp_path):
         data=_data(),
     )
     assert "test" in _report(tmp_path)["counts"]["skipped_pretrain_sizes"]
+
+
+def test_cnn_and_transformer_use_the_same_fold_benchmarks(tmp_path):
+    run(tiny_cfg(tmp_path), data=_data())
+    run(tiny_cnn_cfg(tmp_path), data=_data())
+    transformer = _report(tmp_path)["folds"]["attn"]
+    cnn_path = tmp_path / "experiments" / "cnn-film" / "20260101T000000Z-tiny"
+    cnn_report = json.loads((cnn_path / "report.json").read_text())
+    cnn = cnn_report["folds"]["ranker"]
+    assert len(transformer) == len(cnn) == 2
+    assert [f["test_benchmarks"] for f in transformer] == [
+        f["test_benchmarks"] for f in cnn
+    ]
+    assert [f["test_sizes"] for f in transformer] == [f["test_sizes"] for f in cnn]
+
+
+def test_cnn_ranker_keeps_its_composition_aux_loss(tmp_path):
+    run(tiny_cnn_cfg(tmp_path), data=_data())
+    path = tmp_path / "experiments" / "cnn-film" / "20260101T000000Z-tiny"
+    report = json.loads((path / "report.json").read_text())
+    assert report["counts"]["aux_coef"] == 0.1
+    assert report["stage0"]["ranker"]["history"][0]["aux"] == pytest.approx(0.1)

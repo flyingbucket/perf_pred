@@ -27,7 +27,10 @@ def _cfg() -> SimpleNamespace:
 def test_both_models_are_registered():
     assert set(MODELS) == {"transformer", "cnn-film"}
     assert MODELS["transformer"].allowed_pipelines == frozenset({"staged_cv"})
-    assert MODELS["cnn-film"].allowed_pipelines == frozenset({"single_loop"})
+    assert MODELS["cnn-film"].allowed_pipelines == frozenset(
+        {"staged_cv", "single_loop"}
+    )
+    assert MODELS["cnn-film"].default_pipeline == "staged_cv"
     assert MODELS["cnn-film"].trained_variants == ("scratch", "uniform", "ranker")
 
 
