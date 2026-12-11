@@ -14,6 +14,8 @@ wheels/
 
 # experiments
 experiments/
+# symlink to nas on server
+experiments 
 
 # sdd workspace
 .superpowers/
