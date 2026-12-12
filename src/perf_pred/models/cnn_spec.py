@@ -31,6 +31,7 @@ from perf_pred.models.variants import (
     CNN_VARIANTS,
     Variant,
 )
+from perf_pred.training.device import batch_to, model_device
 from perf_pred.training.datasets import slice_batch
 from perf_pred.training.metrics import _pred_from_series, metrics
 
@@ -46,6 +47,7 @@ def _build_aux(cfg: Any, variant: Variant, n_probes: int):
 
 
 def _forward(model, aux, batch, mode: str, probe_mask=None) -> Prediction:
+    batch = batch_to(batch, model_device(model))
     probes = None
     weights = None
     if mode != "off":

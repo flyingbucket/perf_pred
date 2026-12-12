@@ -13,7 +13,7 @@ import numpy as np
 import polars as pl
 
 from perf_pred.data.channels import AXIS_CHANNEL
-from perf_pred.data.events import norm_event
+from perf_pred.data.events import norm_expr
 from perf_pred.data.schemas import ProgressSeries
 
 
@@ -28,9 +28,7 @@ def _channel_points(df: pl.DataFrame, ev: str):
     one interval) and 1 at the last sample.
     """
     d = (
-        df.with_columns(
-            pl.col("event").map_elements(norm_event, return_dtype=pl.String).alias("ev")
-        )
+        df.with_columns(norm_expr().alias("ev"))
         .filter((pl.col("ev") == ev) & (pl.col("enabled_ns") > 0))
         .sort("timestamp_mono_ns")
     )

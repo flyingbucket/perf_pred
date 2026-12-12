@@ -33,6 +33,12 @@ from perf_pred.data.schemas import Pair
 from perf_pred.models.baselines import fit_affine, identity
 from perf_pred.models.registry import ModelSpec
 
+from perf_pred.training.device import (
+    batch_to,
+    cpu_state,
+    is_cuda,
+    model_device,
+)
 from perf_pred.training.datasets import (
     PairDataset,
     condition_vector,
@@ -221,6 +227,8 @@ def _fit_stage(
                     cfg.batch_size,
                     shuffle=True,
                     seed=cfg.seed + epoch,
+                    num_workers=cfg.num_workers,
+                    pin_memory=is_cuda(model_device(model)),
                 )
             )
             if hybrid_ds is not None
@@ -233,6 +241,8 @@ def _fit_stage(
                     cfg.batch_size,
                     shuffle=True,
                     seed=cfg.seed + epoch + 7919,
+                    num_workers=cfg.num_workers,
+                    pin_memory=is_cuda(model_device(model)),
                 )
             )
             if big_ds is not None
@@ -444,10 +454,12 @@ def run(ctx) -> PipelineResult:
             continue
         print(f"=== mode {name} ({mode_index}/{len(modes)}) ===", flush=True)
         aux = spec.build_aux(cfg, variant, probes.shape[0])
+        if aux is not None:
+            aux = aux.to(ctx.device)
         out = _fit_stage(
             cfg,
             spec,
-            spec.build(cfg, variant),
+            spec.build(cfg, variant).to(ctx.device),
             aux,
             variant,
             h_tr_ds,
@@ -462,7 +474,7 @@ def run(ctx) -> PipelineResult:
         )
         base_model, base_aux = out["model"], out["aux"]
         torch.save(
-            spec.checkpoint(base_model, base_aux),
+            cpu_state(spec.checkpoint(base_model, base_aux)),
             run_dir / "checkpoints" / f"end2end_{name}.pt",
         )
 
@@ -532,7 +544,7 @@ def run(ctx) -> PipelineResult:
                 }
             )
             torch.save(
-                spec.checkpoint(model, fold_aux),
+                cpu_state(spec.checkpoint(model, fold_aux)),
                 run_dir / "checkpoints" / f"fold{fold_index}_{name}.pt",
             )
 

@@ -20,6 +20,14 @@ class RunCfg:
     config_file: Path | None = None
     run_root: Path = Path("experiments")
 
+    # execution placement.  Tensor math runs on ``device`` only; CPU is opt-in
+    # so a misconfigured GPU run fails instead of silently slowing down.
+    device: str = "cuda"
+    # Loader workers are the only CPU work in the loop; one thread each keeps
+    # them from fighting the accelerator host threads.
+    num_workers: int = 4
+    threads: int = 1
+
     # shared training knobs
     batch_size: int = 8
     lr: float = 3e-4
@@ -37,6 +45,9 @@ class RunCfg:
     )
     min_rows_per_bin: float = 2.0
     npz: Path = Path("data/demo/micro_npz")
+    #: Parsed-corpus cache.  The PerfCount CSVs are wide, so parsing them once
+    #: and reusing the small npz keeps repeat runs off the CPU.
+    cache_dir: Path = Path("data/cache")
     processed: Path = Path("data/processed")
     library: Path = Path("data/demo/probe_library.json")
     raw_desktop: Path = (

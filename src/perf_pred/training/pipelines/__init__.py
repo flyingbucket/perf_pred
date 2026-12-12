@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
 
+import torch
 from torch.utils.tensorboard import SummaryWriter
 
 from perf_pred.models.registry import ModelSpec
@@ -29,6 +30,8 @@ class RunContext:
     run_dir: Path
     writer: SummaryWriter
     run_meta: dict
+    #: Every tensor op in a pipeline runs here; models are moved at build time.
+    device: torch.device = torch.device("cpu")
     noise: dict | None = None
 
 

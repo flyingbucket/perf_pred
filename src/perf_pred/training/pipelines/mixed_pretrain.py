@@ -81,7 +81,9 @@ def load_data(cfg) -> dict:
         )
     T = cfg.pc_bins
 
-    pc_pairs = load_perfcount_pairs(machines, T=T, stats=stats)
+    pc_pairs = load_perfcount_pairs(
+        machines, T=T, stats=stats, cache_dir=cfg.cache_dir
+    )
     magi = magi_series(cfg, MAGI_MACHINES, T)
     shared = sorted(set(magi[SRC]) & set(magi[DST]))
     pairs = [
@@ -121,7 +123,7 @@ def run(ctx: RunContext) -> PipelineResult:
             [p for p in data["pc_pairs"] if p.benchmark not in held]
         )
         for arm in ARMS:
-            model = spec.build(cfg, variant)
+            model = spec.build(cfg, variant).to(ctx.device)
             if arm == "pretrain":
                 train_stage(
                     spec,
@@ -131,6 +133,7 @@ def run(ctx: RunContext) -> PipelineResult:
                     epochs=cfg.pretrain_epochs,
                     lr=cfg.lr,
                     tag=f"fold{fold}/P",
+                    device=ctx.device,
                 )
             train_stage(
                 spec,
@@ -141,6 +144,7 @@ def run(ctx: RunContext) -> PipelineResult:
                 lr=cfg.ft_lr,
                 tag=f"fold{fold}/F",
                 schedule=cfg.ft_lr_schedule,
+                device=ctx.device,
             )
             row = {
                 "fold": fold,
@@ -165,6 +169,7 @@ def run(ctx: RunContext) -> PipelineResult:
     report = {
         "protocol": "mixed_pretrain",
         "units": "per_instruction",
+        "device": str(ctx.device),
         "claim": "cross program on one fixed machine pair",
         "pc_arch": list(cfg.pc_arch),
         "machines": list(data["machines"]),

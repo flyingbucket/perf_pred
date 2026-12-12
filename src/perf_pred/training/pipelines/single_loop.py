@@ -24,6 +24,12 @@ from perf_pred.data.corpus import DST_MACHINE, SRC_MACHINE
 from perf_pred.data.dataset import pair_mask
 from perf_pred.data.schemas import Pair
 from perf_pred.models.baselines import fit_affine, identity
+from perf_pred.training.device import (
+    batch_to,
+    cpu_state,
+    is_cuda,
+    model_device,
+)
 from perf_pred.training.datasets import (
     PairDataset,
     condition_vector,
@@ -117,8 +123,11 @@ def _train_mode(ctx, variant, split: dict) -> dict:
     cond = condition_vector()
     library = split["library"]
 
-    model = spec.build(cfg, variant)
+    device = ctx.device
+    model = spec.build(cfg, variant).to(device)
     aux = spec.build_aux(cfg, variant, n_probes)
+    if aux is not None:
+        aux = aux.to(device)
     params = spec.all_parameters(model, aux)
     opt = torch.optim.Adam(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
 
@@ -147,7 +156,14 @@ def _train_mode(ctx, variant, split: dict) -> dict:
             aux.train()
         hsum, hsteps = 0.0, 0
         hbar = tqdm(
-            loader(h_tr, cfg.batch_size, shuffle=True, seed=cfg.seed + epoch),
+            loader(
+                h_tr,
+                cfg.batch_size,
+                shuffle=True,
+                seed=cfg.seed + epoch,
+                num_workers=cfg.num_workers,
+                pin_memory=is_cuda(device),
+            ),
             desc=f"{variant.name} e{epoch:03d} hybrid",
             leave=False,
             disable=None,
@@ -165,7 +181,14 @@ def _train_mode(ctx, variant, split: dict) -> dict:
             hbar.set_postfix(loss=f"{float(loss.detach()):.4f}")
         bsum, bsteps = 0.0, 0
         bbar = tqdm(
-            loader(b_tr, cfg.batch_size, shuffle=True, seed=cfg.seed + epoch),
+            loader(
+                b_tr,
+                cfg.batch_size,
+                shuffle=True,
+                seed=cfg.seed + epoch,
+                num_workers=cfg.num_workers,
+                pin_memory=is_cuda(device),
+            ),
             desc=f"{variant.name} e{epoch:03d} big",
             leave=False,
             disable=None,
@@ -333,7 +356,7 @@ def run(ctx) -> PipelineResult:
                 spec, model, aux, b_test, split["b_test"], variant.probes
             )
         torch.save(
-            spec.checkpoint(model, aux),
+            cpu_state(spec.checkpoint(model, aux)),
             run_dir / "checkpoints" / f"end2end_{name}.pt",
         )
         if aux is not None:

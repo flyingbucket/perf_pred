@@ -147,8 +147,31 @@ def _pick_column(available: set[str], candidates: tuple[str, ...]) -> str | None
     return None
 
 
-def perfcount_series(path: Path, T: int, machine: str) -> ProgressSeries:
-    """One wide interval-count CSV -> per-instruction ``ProgressSeries``."""
+def _cache_path(cache_dir: Path, machine: str, path: Path, T: int) -> Path:
+    return Path(cache_dir) / "perfcount" / machine / f"{path.stem}_T{T}.npz"
+
+
+def perfcount_series(
+    path: Path,
+    T: int,
+    machine: str,
+    cache_dir: Path | None = None,
+) -> ProgressSeries:
+    """One wide interval-count CSV -> per-instruction ``ProgressSeries``.
+
+    The artifact CSVs are wide and the same file is requested several times
+    per run, so a parsed series can be cached as a small npz.  The cache key
+    includes ``T``: binning is part of what is being cached.
+    """
+    cached = None if cache_dir is None else _cache_path(cache_dir, machine, path, T)
+    if cached is not None and cached.exists():
+        z = np.load(cached)
+        return ProgressSeries(
+            rates=z["rates"],
+            i_total=float(z["i_total"]),
+            coverage=z["coverage"],
+            meta={"machine": machine, "perfcount": True, "source": str(path)},
+        )
     schema = pl.read_csv(path, n_rows=0).columns
     available = set(schema)
     wanted = ["instructions"]
@@ -178,9 +201,13 @@ def perfcount_series(path: Path, T: int, machine: str) -> ProgressSeries:
             denom = float(inst[lo:hi].sum())
             rates[ci, b] = float(v[lo:hi].sum()) / denom if denom > 0 else 0.0
             coverage[ci, b] = 1.0
+    i_total = float(inst.sum())
+    if cached is not None:
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(cached, rates=rates, i_total=i_total, coverage=coverage)
     return ProgressSeries(
         rates=rates,
-        i_total=float(inst.sum()),
+        i_total=i_total,
         coverage=coverage,
         meta={"machine": machine, "perfcount": True, "source": str(path)},
     )
@@ -223,6 +250,8 @@ def load_perfcount_pairs(
     machines_root: Path = Path("data/machines"),
     stats: tuple[np.ndarray, np.ndarray] | None = None,
     max_keys: int | None = None,
+    series_cache: dict | None = None,
+    cache_dir: Path | None = None,
 ) -> list[Pair]:
     """All ordered machine pairs whose endpoints pass the filters.
 
@@ -238,12 +267,14 @@ def load_perfcount_pairs(
     common = sorted(set.intersection(*(set(idx) for idx in indexes.values())))
     if max_keys is not None:
         common = common[:max_keys]
-    cache: dict[tuple[str, _PC_KEY], ProgressSeries] = {}
+    cache: dict = {} if series_cache is None else series_cache
 
     def series(machine: str, key: _PC_KEY) -> ProgressSeries:
         slot = (machine, key)
         if slot not in cache:
-            cache[slot] = perfcount_series(indexes[machine][key], T, machine)
+            cache[slot] = perfcount_series(
+                indexes[machine][key], T, machine, cache_dir=cache_dir
+            )
         return cache[slot]
 
     src_filter = src_filter or (lambda _m: True)

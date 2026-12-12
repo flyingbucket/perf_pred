@@ -21,7 +21,7 @@ def expand_probes(probes: Tensor, b: int) -> Tensor:
 
 def pred_from_tensors(pr: Tensor, attn: Tensor | None = None) -> SimpleNamespace:
     """Absolute per-instruction rate predictions from the model's relative head."""
-    return SimpleNamespace(rates=torch.expm1(pr).clamp_min(0).numpy())
+    return SimpleNamespace(rates=torch.expm1(pr).clamp_min(0).detach().float().cpu().numpy())
 
 
 @dataclass(frozen=True)

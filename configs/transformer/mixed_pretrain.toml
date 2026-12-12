@@ -8,6 +8,10 @@ slug = "mixed-pretrain"
 description = "PerfCount pretraining plus cross-program magi folds"
 
 [params]
+# Tensor math runs on the accelerator; workers only move data.
+device = "cuda"
+num_workers = 4
+threads = 1
 pc_arch = ["x86"]
 pc_phase = 0
 pc_bins = 128

@@ -140,23 +140,29 @@ def loader(
     *,
     shuffle: bool = False,
     seed: int | None = None,
+    num_workers: int = 0,
+    pin_memory: bool = False,
 ) -> DataLoader:
-    """Single-process loader with a seeded shuffle.
+    """Seeded loader; workers do the per-sample CPU work off the main process.
 
-    The datasets are small and live in memory, so workers would only add
-    overhead and copy the probe bank per process.
+    ``persistent_workers`` keeps the worker pool alive across epochs so the
+    probe bank is copied once per run, not once per epoch.
     """
     generator = None
     if shuffle:
         generator = torch.Generator()
         generator.manual_seed(0 if seed is None else seed)
+    if num_workers < 0:
+        raise ValueError(f"num_workers must be >= 0, got {num_workers}")
     return DataLoader(
         dataset,
         batch_size=batch_size,
         shuffle=shuffle,
         generator=generator,
         collate_fn=collate,
-        num_workers=0,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        persistent_workers=num_workers > 0,
     )
 
 

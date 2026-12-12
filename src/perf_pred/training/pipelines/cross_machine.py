@@ -95,12 +95,14 @@ def load_data(cfg) -> dict:
     _check_cond(cfg)
     _check_schedule(cfg)
 
-    pc_pairs = load_perfcount_pairs(machines, T=T, stats=stats)
+    cache: dict = {}
+    pc_kwargs = {"series_cache": cache, "cache_dir": cfg.cache_dir}
+    pc_pairs = load_perfcount_pairs(machines, T=T, stats=stats, **pc_kwargs)
     magi = magi_series(cfg, MAGI_MACHINES, T)
 
     x86 = ARCH_MACHINES["x86"]
     wanted = tuple(dict.fromkeys(tuple(machines) + x86))
-    pc_series = perfcount_program_series(wanted, cfg.pc_phase, T)
+    pc_series = perfcount_program_series(wanted, cfg.pc_phase, T, **pc_kwargs)
 
     train_series = magi[magi_train]
     test_series = magi[magi_test]
@@ -179,7 +181,7 @@ def _channels(pairs: list[Pair]) -> list[str]:
 def run(ctx: RunContext) -> PipelineResult:
     cfg, spec, data = ctx.cfg, ctx.spec, ctx.data
     variant = spec.variants["scratch"]
-    model = spec.build(cfg, variant)
+    model = spec.build(cfg, variant).to(ctx.device)
 
     stages: dict[str, dict] = {}
 
@@ -192,6 +194,7 @@ def run(ctx: RunContext) -> PipelineResult:
         epochs=cfg.pretrain_epochs,
         lr=cfg.lr,
         tag="P",
+        device=ctx.device,
     )
 
     # F1: PerfCount x86 -> magi_train.
@@ -206,6 +209,7 @@ def run(ctx: RunContext) -> PipelineResult:
         tag="F1",
         stem=stem1,
         schedule=cfg.ft_lr_schedule,
+        device=ctx.device,
     )
 
     f1_check = score_pairs(spec, model, data["ft1"])
@@ -224,6 +228,7 @@ def run(ctx: RunContext) -> PipelineResult:
         replay=tensorize(data["ft1"]),
         replay_frac=cfg.ft2_replay,
         schedule=cfg.ft_lr_schedule,
+        device=ctx.device,
     )
     f2_check = score_pairs(spec, model, data["ft1"])
 
@@ -241,6 +246,7 @@ def run(ctx: RunContext) -> PipelineResult:
     report = {
         "protocol": "cross_machine",
         "units": "per_instruction",
+        "device": str(ctx.device),
         "claim": "same programs, unseen destination machine",
         "pc_arch": list(cfg.pc_arch),
         "pc_phase": cfg.pc_phase,

@@ -88,6 +88,9 @@ def tiny_cfg(tmp_path: Path, **kw) -> RunCfg:
         "stage_hybrid_frac": (1.0, 0.5, 0.0),
         "folds": 2,
         "batch_size": 4,
+        # unit tests stay on the host; the accelerator path has its own tests
+        "device": "cpu",
+        "num_workers": 0,
         "warmup_epochs": 0,
         "bins": {"hybrid": 32, "train": 32, "ref": 32, "test": 32, "probe": 32},
         "tokens": 8,
@@ -113,6 +116,9 @@ def tiny_cnn_cfg(tmp_path: Path, **kw) -> RunCfg:
         "stage_hybrid_frac": (1.0, 0.5, 0.0),
         "folds": 2,
         "batch_size": 4,
+        # unit tests stay on the host; the accelerator path has its own tests
+        "device": "cpu",
+        "num_workers": 0,
         "warmup_epochs": 0,
         "min_pairs_per_size": 1,
         "aux_coef": 0.1,

@@ -23,6 +23,7 @@ from perf_pred.models.variants import (
     VARIANTS,
     Variant,
 )
+from perf_pred.training.device import batch_to, model_device
 from perf_pred.training.datasets import slice_batch
 from perf_pred.training.metrics import _pred_from_series, metrics
 
@@ -43,6 +44,7 @@ def _build(cfg: Any, variant: Variant) -> ProgressTransformer:
 
 
 def _forward(model, aux, batch, mode: str, probe_mask=None) -> Prediction:
+    batch = batch_to(batch, model_device(model))
     probes = (
         expand_probes(batch["probes"], batch["x"].shape[0]) if mode != "off" else None
     )

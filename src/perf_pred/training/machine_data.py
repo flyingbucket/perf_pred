@@ -19,6 +19,7 @@ import numpy as np
 import polars as pl
 import torch
 from torch import Tensor
+from torch.utils.data import DataLoader, Dataset
 
 from perf_pred.data.channels import CHANNELS
 from perf_pred.data.dataset import model_input
@@ -27,6 +28,7 @@ from perf_pred.data.prep import build_manifest
 from perf_pred.data.progress import progress_from_parquet
 from perf_pred.data.schemas import Pair, ProgressSeries
 from perf_pred.models.spec import ModelSpec, pred_from_tensors
+from perf_pred.training.device import batch_to, is_cuda, model_device
 from perf_pred.training.losses import demo_loss
 from perf_pred.training.metrics import _pred_from_series, metrics
 from perf_pred.training.stem_update import StemUpdate
@@ -74,10 +76,13 @@ def perfcount_program_series(
     machines: tuple[str, ...],
     phase: int,
     T: int,
+    series_cache: dict | None = None,
+    cache_dir=None,
 ) -> dict[str, dict[str, ProgressSeries]]:
     """(machine, program) -> the PerfCount series for one phase."""
     from perf_pred.data.perfcount import perfcount_index, program_name
 
+    cache: dict = {} if series_cache is None else series_cache
     out: dict[str, dict[str, ProgressSeries]] = {}
     for machine in machines:
         index = perfcount_index(machine)
@@ -85,7 +90,10 @@ def perfcount_program_series(
         for (bench, ph), path in sorted(index.items()):
             if ph != str(phase):
                 continue
-            by_prog[program_name(bench)] = perfcount_series(path, T, machine)
+            slot = (machine, (bench, ph))
+            if slot not in cache:
+                cache[slot] = perfcount_series(path, T, machine, cache_dir=cache_dir)
+            by_prog[program_name(bench)] = cache[slot]
         out[machine] = by_prog
     return out
 
@@ -119,13 +127,57 @@ def _t(arrays: list[np.ndarray]) -> Tensor:
     )
 
 
-def _gather(data: dict[str, Tensor], idx: np.ndarray) -> dict[str, Tensor]:
-    sel = torch.as_tensor(np.asarray(idx), dtype=torch.long)
+def _device_of(model) -> torch.device:
+    """Scoring only needs a device; a stub model in tests has none."""
+    return torch.device("cpu") if model is None else model_device(model)
+
+
+def _gather(data: dict[str, Tensor], idx) -> dict[str, Tensor]:
+    sel = torch.as_tensor(idx, dtype=torch.long, device=data["x"].device)
     return {k: v[sel] for k, v in data.items()}
 
 
 def _merge(a: dict[str, Tensor], b: dict[str, Tensor]) -> dict[str, Tensor]:
     return {k: torch.cat([a[k], b[k]], dim=0) for k in a}
+
+
+class _BatchDataset(Dataset):
+    """Row view over precomputed tensors, so loader workers can do the slicing.
+
+    The tensors stay on the CPU in the main process; a worker hands back one
+    pinned batch and the loop copies it to the accelerator.
+    """
+
+    def __init__(self, data: dict[str, Tensor]):
+        self.data = data
+
+    def __len__(self) -> int:
+        return int(self.data["x"].shape[0])
+
+    def __getitem__(self, i: int) -> dict[str, Tensor]:
+        return {k: v[i] for k, v in self.data.items()}
+
+
+def _stack(samples: list[dict[str, Tensor]]) -> dict[str, Tensor]:
+    return {k: torch.stack([s[k] for s in samples]) for k in samples[0]}
+
+
+def _loader(
+    data: dict[str, Tensor], cfg, device: torch.device, epoch: int
+) -> DataLoader:
+    generator = torch.Generator()
+    generator.manual_seed(cfg.seed + epoch)
+    workers = int(cfg.num_workers)
+    return DataLoader(
+        _BatchDataset(data),
+        batch_size=cfg.batch_size,
+        shuffle=True,
+        generator=generator,
+        collate_fn=_stack,
+        num_workers=workers,
+        pin_memory=is_cuda(device),
+        persistent_workers=workers > 0,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -157,12 +209,16 @@ def train_stage(
     replay: dict[str, Tensor] | None = None,
     replay_frac: float = 0.0,
     schedule: str = "cosine",
+    device: torch.device | None = None,
 ) -> dict:
     """Fit ``model`` on one machine-pair stage; returns a short history."""
     n = int(data["x"].shape[0])
     if n == 0 or epochs <= 0:
         return {"epochs": 0, "pairs": n}
 
+    device = _device_of(model) if device is None else device
+    if replay is not None:
+        replay = batch_to(replay, device)
     if stem is not None:
         stem.begin(model)
 
@@ -177,10 +233,9 @@ def train_stage(
     step = 0
     model.train()
     for epoch in range(epochs):
-        order = rng.permutation(n)
         losses = []
-        for start in range(0, n, cfg.batch_size):
-            batch = _gather(data, order[start : start + cfg.batch_size])
+        for batch in _loader(data, cfg, device, epoch):
+            batch = batch_to(batch, device)
             k = int(round(replay_frac * batch["x"].shape[0]))
             if replay is not None and k > 0:
                 extra = rng.integers(0, replay_n, k)
@@ -195,7 +250,7 @@ def train_stage(
             opt.step()
             if stem is not None:
                 stem.after_step(model)
-            losses.append(float(loss))
+            losses.append(float(loss.detach()))
             total += 1
             step += 1
         history.append(float(np.mean(losses)) if losses else float("nan"))
@@ -221,7 +276,7 @@ def score_pairs(spec: ModelSpec, model, pairs: list[Pair]) -> dict:
     """Mean ``metrics`` over pairs for one already-trained model."""
     if not pairs:
         return {}
-    data = tensorize(pairs)
+    data = batch_to(tensorize(pairs), _device_of(model))
     with torch.no_grad():
         pred, _ = spec.forward(model, None, data, "off")
     pred_np = pred_from_tensors(pred)
@@ -246,7 +301,7 @@ def per_benchmark(spec: ModelSpec, model, pairs: list[Pair]) -> dict:
     """Metric row per program, for reports that must show dispersion."""
     if not pairs:
         return {}
-    data = tensorize(pairs)
+    data = batch_to(tensorize(pairs), _device_of(model))
     with torch.no_grad():
         pred, _ = spec.forward(model, None, data, "off")
     pred_np = pred_from_tensors(pred)

@@ -8,6 +8,10 @@ slug = "cross-machine"
 description = "PerfCount x86 pairs then an unseen magi destination"
 
 [params]
+# Tensor math runs on the accelerator; workers only move data.
+device = "cuda"
+num_workers = 4
+threads = 1
 pc_arch = ["x86"]
 pc_phase = 0
 pc_bins = 128

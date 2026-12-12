@@ -60,7 +60,12 @@ def _fold_lookup(report: dict) -> dict[str, int]:
 
 def _load_cfg(run_dir: Path) -> RunCfg:
     params = json.loads((run_dir / "config.json").read_text())
-    return build_cfg(RunCfg, params)
+    cfg = build_cfg(RunCfg, params)
+    # Inference is scored on the host: the checkpoint is portable and the
+    # reported metrics must not depend on the machine that retrains nothing.
+    cfg.device = "cpu"
+    cfg.num_workers = 0
+    return cfg
 
 
 def _load_model(spec, cfg: RunCfg, path: Path, variant_name: str, n_probes: int):

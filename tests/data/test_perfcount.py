@@ -123,3 +123,22 @@ def test_static_and_cond_shapes():
     cond = cond_pair("x86_server", "magi_desktop", stats)
     assert cond.shape == (COND_DIM,)
     assert np.all(np.isfinite(cond))
+
+
+def test_parsed_series_cache_skips_the_csv(corpus: Path, tmp_path: Path):
+    path = perfcount_index("x86_server", corpus)[("spec_500.perlbench_r", "0")]
+    cache = tmp_path / "cache"
+    first = perfcount_series(path, T=8, machine="x86_server", cache_dir=cache)
+    # The CSV is gone on the second call: a hit must not touch it.
+    path.unlink()
+    second = perfcount_series(path, T=8, machine="x86_server", cache_dir=cache)
+    assert np.allclose(first.rates, second.rates)
+    assert first.i_total == pytest.approx(second.i_total)
+
+
+def test_cache_key_includes_the_bin_count(corpus: Path, tmp_path: Path):
+    path = perfcount_index("x86_server", corpus)[("spec_500.perlbench_r", "0")]
+    cache = tmp_path / "cache"
+    perfcount_series(path, T=8, machine="x86_server", cache_dir=cache)
+    assert (cache / "perfcount" / "x86_server" / f"{path.stem}_T8.npz").exists()
+    assert not (cache / "perfcount" / "x86_server" / f"{path.stem}_T16.npz").exists()
