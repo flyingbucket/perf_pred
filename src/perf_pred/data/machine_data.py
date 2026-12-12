@@ -7,6 +7,10 @@ machine.  A series is dropped when a selected channel is absent or decoding
 fails (``missing``) or when it cannot fill the requested bins
 (``ShortSeries``, ``short``).
 
+``load_data`` is the single entry point pipelines call: it loads every machine
+named by the configuration, in order, and warns about (then skips) each machine
+that yields no usable data.
+
 The two drop reasons mean different things.  ``missing`` is a configuration or
 data-integrity problem, so it counts toward ``max_missing_frac`` and can drop
 the whole machine.  ``short`` is a collection-length problem (real phase-1 runs
@@ -198,3 +202,31 @@ def load_machine(
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     machinedata_cache.save(cache_path, md, {**meta, "kinds": kinds})
     return md
+
+
+def load_data(cfg) -> list[MachineData]:
+    """Load every configured machine, in config order, skipping dropped ones.
+
+    ``cfg`` is duck-typed on ``perfcount_root``, ``channels``, ``machines``,
+    ``bins``, ``cache_dir`` and ``max_missing_frac``.  Loading only: no pairing,
+    no torch, and no import of ``perf_pred.training``.
+    """
+    loaded: list[MachineData] = []
+    for machine in cfg.machines:
+        md = load_machine(
+            cfg.perfcount_root,
+            machine,
+            channels=cfg.channels,
+            bins=cfg.bins,
+            cache_dir=cfg.cache_dir,
+            max_missing_frac=cfg.max_missing_frac,
+        )
+        if md is None:
+            warnings.warn(
+                f"{machine} dropped: load_machine returned no usable data",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            continue
+        loaded.append(md)
+    return loaded

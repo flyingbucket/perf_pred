@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from perf_pred.data.dataset import pair_mask
+from perf_pred.data.channels import CANONICAL
 from perf_pred.models.spec import (
     ModelSpec,
     Prediction,
@@ -30,7 +30,7 @@ from perf_pred.training.metrics import _pred_from_series, metrics
 
 def _build(cfg: Any, variant: Variant) -> ProgressTransformer:
     return ProgressTransformer(
-        cond_dim=getattr(cfg, "cond_dim", 40),
+        cond_dim=getattr(cfg, "cond_dim", 48),
         tokens=cfg.tokens,
         patch=cfg.patch,
         d_model=cfg.d_model,
@@ -40,6 +40,7 @@ def _build(cfg: Any, variant: Variant) -> ProgressTransformer:
         stem_channels=cfg.stem_channels,
         probe_hidden=cfg.probe_hidden,
         window=cfg.window,
+        channels=len(getattr(cfg, "channels", CANONICAL)),
     )
 
 
@@ -67,7 +68,6 @@ def _drop_test(model, aux, full, pairs, mode: str) -> dict:
     for i, p in enumerate(pairs):
         batch = slice_batch(full, i)
         gt = _pred_from_series(p.dst)
-        mask = pair_mask(p.dst)
         with torch.no_grad():
             _, attn = _forward(model, aux, batch, "attn")
         w = attn.mean(dim=1)[0]
@@ -85,7 +85,7 @@ def _drop_test(model, aux, full, pairs, mode: str) -> dict:
                 probe_mask[0, pick] = True
             with torch.no_grad():
                 pr, _ = _forward(model, aux, batch, "attn", probe_mask)
-            scores[name] = metrics(pred_from_tensors(pr), gt, mask)["log1p_rmse"]
+            scores[name] = metrics(pred_from_tensors(pr), gt)["log1p_rmse"]
         full_rmse.append(scores["full"])
         top.append(scores["drop_top"] - scores["full"])
         bottom.append(scores["drop_bottom"] - scores["full"])
@@ -109,7 +109,7 @@ def _weight_report(model, aux, full, pairs, library, mode: str) -> dict:
         w = attn.mean(dim=1)[0]
         entropies.append(float(-(w * torch.log(w + 1e-8)).sum()))
         top1[names[int(torch.argmax(w))]] += 1
-        rows[f"{p.benchmark}/{p.size}"] = [float(x) for x in w]
+        rows[f"{p.benchmark}/{p.role}"] = [float(x) for x in w]
     return {
         "n_probes": len(names),
         "entropy_mean": float(np.mean(entropies)) if entropies else None,

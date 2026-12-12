@@ -36,6 +36,7 @@ Static / signature branch::
 from __future__ import annotations
 
 from perf_pred.data.layout import DEFAULT_LAYOUT, DataLayout
+from perf_pred.data.machine_data import load_data
 from perf_pred.data.schemas import (
     MachineData,
     Manifest,
@@ -54,4 +55,5 @@ __all__ = [
     "Pair",
     "ProgressSeries",
     "SeriesPair",
+    "load_data",
 ]

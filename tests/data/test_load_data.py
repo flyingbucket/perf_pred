@@ -1,0 +1,147 @@
+"""One machine-data entry point: load every configured machine, skip drops."""
+
+from __future__ import annotations
+
+import warnings
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from perf_pred.data.machine_data import load_data
+from perf_pred.data.schemas import MachineData
+
+HEADERS = {
+    "cycles:u": "cpu_cycles",
+    "branches:u": "branches",
+    "branch-misses:u": "branch_misses",
+    "l1-dcache-loads:u": "l1_dcache_loads",
+    "l1-dcache-load-misses:u": "l1_dcache_load_misses",
+    "dtlb-load-misses:u": "dtlb_load_misses",
+}
+CHANNELS = tuple(HEADERS)
+"""Every channel the fixture exports, in canonical order."""
+
+ROWS = 4
+"""Instruction blocks per synthetic series; each block retires 10 instructions."""
+
+INSTRUCTIONS = 10
+
+
+def _write_csv(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    columns = {header: [i + 1] * ROWS for i, header in enumerate(HEADERS.values())}
+    columns["instructions"] = [INSTRUCTIONS] * ROWS
+    header = ",".join(columns)
+    rows = [
+        ",".join(str(column[i]) for column in columns.values()) for i in range(ROWS)
+    ]
+    path.write_text(header + "\n" + "\n".join(rows) + "\n", encoding="utf-8")
+
+
+def _tree(root: Path) -> Path:
+    """Mimic the real layout: <root>/<host>/<scheme>/<scheme>_<freq>/<file>."""
+    _write_csv(
+        root
+        / "magi_tp/spec_2017/spec_2017_4.2GHz"
+        / "aligned_spec_bench_a_4.2GHz_phase0.csv"
+    )
+    return root
+
+
+def _md(machine: str) -> MachineData:
+    return MachineData(
+        machine=machine, data={}, static=np.zeros(16), probe_library={}
+    )
+
+
+def _cfg(machines: tuple[str, ...], **kw) -> SimpleNamespace:
+    fields = {
+        "perfcount_root": Path("data/PerfCount_processed"),
+        "channels": CHANNELS,
+        "machines": machines,
+        "bins": {"spec": ROWS, "hybrid": ROWS, "probe": ROWS},
+        "cache_dir": Path("data/cache"),
+        "max_missing_frac": 0.1,
+    }
+    fields.update(kw)
+    return SimpleNamespace(**fields)
+
+
+@pytest.fixture
+def cfg_with_csv_root(tmp_path: Path) -> SimpleNamespace:
+    return _cfg(
+        ("magi_tp",),
+        perfcount_root=_tree(tmp_path / "PerfCount_processed"),
+        cache_dir=tmp_path / "cache",
+    )
+
+
+def test_load_data_keeps_config_machine_order(monkeypatch):
+    seen = []
+
+    def fake(root, machine, **kw):
+        seen.append(machine)
+        return None if machine == "m2" else _md(machine)
+
+    monkeypatch.setattr("perf_pred.data.machine_data.load_machine", fake)
+    cfg = _cfg(("m1", "m2", "m3"))
+    with pytest.warns(RuntimeWarning, match="m2"):
+        got = load_data(cfg)
+    assert [m.machine for m in got] == ["m1", "m3"]
+    assert seen == ["m1", "m2", "m3"]
+
+
+def test_dropped_machine_warns_exactly_once(monkeypatch):
+    monkeypatch.setattr(
+        "perf_pred.data.machine_data.load_machine",
+        lambda root, machine, **kw: None,
+    )
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        got = load_data(_cfg(("m1", "m2")))
+    runtime = [w for w in recorded if issubclass(w.category, RuntimeWarning)]
+    assert got == []
+    assert len(runtime) == 2
+    assert "m1" in str(runtime[0].message)
+    assert "m2" in str(runtime[1].message)
+
+
+def test_load_data_forwards_the_config_to_load_machine(monkeypatch):
+    seen = []
+
+    def fake(root, machine, **kw):
+        seen.append((root, machine, kw))
+        return _md(machine)
+
+    monkeypatch.setattr("perf_pred.data.machine_data.load_machine", fake)
+    cfg = _cfg(("m1",), cache_dir=Path("some/cache"), max_missing_frac=0.25)
+    load_data(cfg)
+    root, machine, kw = seen[0]
+    assert (root, machine) == (cfg.perfcount_root, "m1")
+    assert kw == {
+        "channels": cfg.channels,
+        "bins": cfg.bins,
+        "cache_dir": cfg.cache_dir,
+        "max_missing_frac": cfg.max_missing_frac,
+    }
+
+
+def test_load_data_names_every_channel_in_config(cfg_with_csv_root):
+    md = load_data(cfg_with_csv_root)[0]
+    bench = next(iter(md.data.values()))
+    phases = next(iter(bench.values()))
+    series = next(iter(phases.values()))
+    assert series.rates.shape[0] == len(cfg_with_csv_root.channels) == len(HEADERS)
+
+
+def test_load_data_skips_a_machine_without_files(cfg_with_csv_root):
+    cfg = _cfg(
+        ("magi_tp", "x86_server"),
+        perfcount_root=cfg_with_csv_root.perfcount_root,
+        cache_dir=cfg_with_csv_root.cache_dir,
+    )
+    with pytest.warns(RuntimeWarning, match="x86_server"):
+        got = load_data(cfg)
+    assert [m.machine for m in got] == ["magi_tp"]

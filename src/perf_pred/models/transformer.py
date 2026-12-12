@@ -20,20 +20,18 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
-
-_TARGET_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
+from perf_pred.data.channels import CANONICAL
 
 
 def reconstruct(x: torch.Tensor, delta_rates: torch.Tensor):
-    """Source log1p rates (TARGET order) plus the predicted delta."""
-    return x[:, _TARGET_IDX, :] + delta_rates
+    """Source log1p rates plus the predicted delta, one row per channel."""
+    return x + delta_rates
 
 
 class ProbeEncoder(nn.Module):
     """(B, L, C, T_m) probe series -> (B, L, d_model) probe tokens."""
 
-    def __init__(self, channels: int = len(CHANNELS), hidden: int = 32, d_model: int = 64):
+    def __init__(self, channels: int, hidden: int = 32, d_model: int = 64):
         super().__init__()
         self.c1 = nn.Conv1d(channels, hidden, 3, padding=1)
         self.c2 = nn.Conv1d(hidden, hidden, 3, padding=1)
@@ -160,7 +158,7 @@ class ProgressTransformer(nn.Module):
 
     def __init__(
         self,
-        cond_dim: int = 40,
+        cond_dim: int = 48,
         tokens: int = 256,
         patch: int = 4,
         d_model: int = 64,
@@ -170,10 +168,12 @@ class ProgressTransformer(nn.Module):
         stem_channels: int = 32,
         probe_hidden: int = 24,
         window: int = 31,
+        channels: int = len(CANONICAL),
     ):
         super().__init__()
+        self.channels = channels
         self.stem = nn.Sequential(
-            nn.Conv1d(len(CHANNELS), stem_channels, 5, padding=2),
+            nn.Conv1d(channels, stem_channels, 5, padding=2),
             nn.GELU(),
             nn.Conv1d(stem_channels, stem_channels, 5, padding=4, dilation=2),
             nn.GELU(),
@@ -185,7 +185,9 @@ class ProgressTransformer(nn.Module):
         )
         self.pos = nn.Parameter(torch.randn(1, tokens, d_model) * 0.02)
         self.cond_proj = nn.Linear(cond_dim, d_model)
-        self.probe_enc = ProbeEncoder(hidden=probe_hidden, d_model=d_model)
+        self.probe_enc = ProbeEncoder(
+            channels=channels, hidden=probe_hidden, d_model=d_model
+        )
         self.blocks = nn.ModuleList(
             Block(d_model, n_heads, dropout) for _ in range(n_layers)
         )
@@ -197,8 +199,8 @@ class ProgressTransformer(nn.Module):
             nn.Linear(self.rel_dim, self.rel_dim),
         )
         self.out = nn.Linear(
-            d_model + self.rel_dim + len(CHANNELS) + stem_channels,
-            len(TARGET_CHANNELS),
+            d_model + self.rel_dim + channels + stem_channels,
+            channels,
         )
         nn.init.zeros_(self.out.weight)
         nn.init.zeros_(self.out.bias)

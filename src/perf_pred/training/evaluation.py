@@ -10,7 +10,6 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from perf_pred.data.dataset import pair_mask
 from perf_pred.models.spec import ModelSpec, pred_from_tensors
 from perf_pred.training.datasets import slice_batch
 from perf_pred.training.device import batch_to, model_device
@@ -30,7 +29,6 @@ def mode_metrics(
             metrics(
                 pred_from_tensors(pr),
                 _pred_from_series(p.dst),
-                pair_mask(p.dst),
             )
         )
     return {k: float(np.mean([m[k] for m in acc])) for k in acc[0]}

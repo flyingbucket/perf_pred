@@ -16,13 +16,13 @@ import math
 import torch
 from torch import nn
 
-from perf_pred.data.channels import CHANNELS
+from perf_pred.data.channels import CANONICAL
 
 
 class RankerEncoder(nn.Module):
     """Source series (B, C, T) -> tokens (B, T, emb)."""
 
-    def __init__(self, channels: int = len(CHANNELS), emb: int = 32):
+    def __init__(self, channels: int = len(CANONICAL), emb: int = 32):
         super().__init__()
         self.c1 = nn.Conv1d(channels, emb, 7, padding=3)
         self.c2 = nn.Conv1d(emb, emb, 7, padding=6, dilation=2)
@@ -38,7 +38,7 @@ class RankerEncoder(nn.Module):
 class ProbeTokenEncoder(nn.Module):
     """Probe bank (L, C, T_m) -> one token per probe (L, emb)."""
 
-    def __init__(self, channels: int = len(CHANNELS), emb: int = 32):
+    def __init__(self, channels: int = len(CANONICAL), emb: int = 32):
         super().__init__()
         self.c1 = nn.Conv1d(channels, 16, 3, padding=1)
         self.c2 = nn.Conv1d(16, 16, 3, padding=1)
@@ -65,10 +65,11 @@ class Ranker(nn.Module):
         n_probes: int = 16,
         emb: int = 32,
         temperature: float = 1.0,
+        channels: int = len(CANONICAL),
     ):
         super().__init__()
-        self.src_enc = RankerEncoder(emb=emb)
-        self.probe_enc = ProbeTokenEncoder(emb=emb)
+        self.src_enc = RankerEncoder(channels=channels, emb=emb)
+        self.probe_enc = ProbeTokenEncoder(channels=channels, emb=emb)
         self.q = nn.Linear(emb, emb)
         self.k = nn.Linear(emb, emb)
         self.v = nn.Linear(emb, emb)

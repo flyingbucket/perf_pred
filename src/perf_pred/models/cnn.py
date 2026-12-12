@@ -10,16 +10,14 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
-
-_TARGET_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
+from perf_pred.data.channels import CANONICAL
 
 
 class MicroEncoder(nn.Module):
     """(B, M, C, T_m) micro progress series -> (B, 32) dynamic condition.
     Zero input yields zero output, so the no-aux control is exact."""
 
-    def __init__(self, channels: int = len(CHANNELS), emb: int = 32):
+    def __init__(self, channels: int, emb: int = 32):
         super().__init__()
         self.c1 = nn.Conv1d(channels, 16, 3, padding=1)
         self.c2 = nn.Conv1d(16, 16, 3, padding=1)
@@ -48,20 +46,20 @@ class FiLM(nn.Module):
 
 
 def reconstruct(x: torch.Tensor, delta_rates: torch.Tensor):
-    """Source log1p rates (TARGET order) plus the predicted delta."""
-    return x[:, _TARGET_IDX, :] + delta_rates
+    """Source log1p rates plus the predicted delta, one row per channel."""
+    return x + delta_rates
 
 
 class ProgressCNN(nn.Module):
     """Input (B, C, T) log1p per-instruction rates.
-    Output (B, C, T) log1p rate deltas in TARGET_CHANNELS order.  Use
+    Output (B, C, T) log1p rate deltas over every channel.  Use
     reconstruct() to obtain absolute predictions."""
 
-    def __init__(self, cond_dim: int = 40, micro_emb: int = 32):
+    def __init__(self, cond_dim: int = 48, micro_emb: int = 32, channels: int = len(CANONICAL)):
         super().__init__()
-        self.micro_enc = MicroEncoder(emb=micro_emb)
+        self.micro_enc = MicroEncoder(channels=channels, emb=micro_emb)
         self.trunk = nn.Sequential(nn.Linear(cond_dim + micro_emb, 64), nn.ReLU())
-        self.c1 = nn.Conv1d(len(CHANNELS), 32, 7, padding=3)
+        self.c1 = nn.Conv1d(channels, 32, 7, padding=3)
         self.c2 = nn.Conv1d(32, 32, 7, padding=6, dilation=2)
         self.c3 = nn.Conv1d(32, 32, 7, padding=12, dilation=4)
         self.f1, self.f2, self.f3 = (
@@ -69,7 +67,7 @@ class ProgressCNN(nn.Module):
             FiLM(cond_dim, 32),
             FiLM(cond_dim, 32),
         )
-        self.rate_head = nn.Conv1d(32, len(TARGET_CHANNELS), 1)
+        self.rate_head = nn.Conv1d(32, channels, 1)
         nn.init.zeros_(self.rate_head.weight)
         nn.init.zeros_(self.rate_head.bias)
 

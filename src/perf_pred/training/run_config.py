@@ -38,10 +38,8 @@ class RunCfg:
     seed: int = 42
     bins: dict[str, int] = field(
         default_factory=lambda: {
+            "spec": 1024,
             "hybrid": 1024,
-            "train": 1024,
-            "ref": 1024,
-            "test": 1024,
             "probe": 64,
         }
     )
@@ -50,6 +48,23 @@ class RunCfg:
     #: Parsed-corpus cache.  The PerfCount CSVs are wide, so parsing them once
     #: and reusing the small npz keeps repeat runs off the CPU.
     cache_dir: Path = Path("data/cache")
+    perfcount_root: Path = Path("data/PerfCount_processed")
+    channels: tuple[str, ...] = (
+        "cycles:u",
+        "branches:u",
+        "branch-misses:u",
+        "l1-dcache-loads:u",
+        "l1-dcache-load-misses:u",
+        "dtlb-load-misses:u",
+    )
+    machines: tuple[str, ...] = ()
+    probe_machine: str = ""
+    phase_roles: dict[int, str] = field(
+        default_factory=lambda: {0: "train", 1: "test", 2: "ref"}
+    )
+    freq_policy: str = "max"
+    max_missing_frac: float = 0.1
+    noise_floor_path: Path = Path("data/noise_floor.json")
     processed: Path = Path("data/processed")
     library: Path = Path("data/demo/probe_library.json")
     raw_desktop: Path = (
@@ -90,7 +105,7 @@ class RunCfg:
     pc_bins: int = 128
     magi_train: str = "magi_desktop"
     magi_size: str = "ref"
-    cond_dim: int = 40
+    cond_dim: int = 48
     pretrain_epochs: int = 40
     ft1_epochs: int = 20
     ft2_epochs: int = 10

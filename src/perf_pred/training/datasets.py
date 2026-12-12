@@ -1,16 +1,18 @@
 """Torch dataset adapters over the numpy data schemas.
 
-``perf_pred.data`` builds ``Pair`` / ``SeriesPair`` / probe banks in numpy;
-this module is the only place that turns them into tensor samples and batches.
+``perf_pred.data`` builds ``Pair`` objects in numpy; this module is the only
+place that turns them into tensor samples and batches.
 
 One sample:
 
     x      (C, T)    source log1p per-instruction rates
-    cond   (40,)     static machine-pair features
-    gr     (C, T)    target per-instruction rates in TARGET_CHANNELS order
-    mask   (C, T)    coverage mask over target channels
-    target (L,)      probe distribution from composition shares, else uniform
+    cond   (48,)     the pair's own static machine-pair condition
+    gr     (C, T)    target per-instruction rates over every channel
+    target (L,)      uniform probe distribution, present only with a probe bank
     probes (L,C,Tm)  shared probe bank, attached once per batch
+
+There is no coverage mask: a series that missed a channel is dropped while the
+machine is assembled, so every sample has the same channels as its batch.
 """
 
 from __future__ import annotations
@@ -22,83 +24,31 @@ import torch
 from torch import Tensor
 from torch.utils.data import DataLoader, Dataset
 
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
-from perf_pred.data.dataset import model_input, pair_mask
-from perf_pred.data.features import cond_vector
-from perf_pred.data.probe_library import composition_target
-from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
+from perf_pred.data.schemas import Pair
 
-_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
-_STACKED = ("x", "cond", "gr", "mask", "target")
+_STACKED = ("x", "cond", "gr", "target")
 
 
 def _tensor(a: Any) -> Tensor:
     return torch.as_tensor(np.ascontiguousarray(np.nan_to_num(a), dtype=np.float32))
 
 
-def normalize_cond(cond: np.ndarray) -> np.ndarray:
-    """Per-sample z-score of the 40 static features.
-
-    A machine pair contributes one constant vector, so cross-sample
-    standardization would collapse it to zero.  Per-sample z-scoring keeps the
-    relative pattern of the two machines and still removes raw unit scale.
-    """
-    m = cond.mean(axis=-1, keepdims=True)
-    s = cond.std(axis=-1, keepdims=True) + 1e-6
-    return (cond - m) / s
-
-
-def condition_vector() -> np.ndarray:
-    """Normalized (40,) condition shared by every sample of a machine pair."""
-    return normalize_cond(cond_vector())
-
-
-def _series_sample(
-    src: ProgressSeries,
-    dst: ProgressSeries,
-    cond: np.ndarray,
-) -> dict[str, Any]:
+def _pair_sample(pair: Pair) -> dict[str, Any]:
     return {
-        "x": _tensor(model_input(src)),
-        "cond": _tensor(cond),
-        "gr": _tensor(dst.rates[_IDX]),
-        "mask": _tensor(pair_mask(dst)),
+        "x": _tensor(pair.src.log_input()),
+        "cond": _tensor(pair.cond),
+        "gr": _tensor(pair.dst.rates),
     }
 
 
-def composition_targets(
-    pairs: list[Pair] | list[SeriesPair],
-    library: dict | None,
-    n_probes: int,
-) -> np.ndarray:
-    """(N, L) probe distributions; uniform when a pair has no composition."""
-    uniform = np.full(n_probes, 1.0 / n_probes)
-    out = [
-        composition_target(p.shares, library) if (library and p.shares) else uniform
-        for p in pairs
-    ]
-    return np.stack(out)
-
-
 class PairDataset(Dataset):
-    """src/dst series -> translation sample plus probe target.
+    """``Pair`` -> translation sample plus an optional uniform probe target."""
 
-    Works for big ``Pair`` and hybrid ``SeriesPair``: both expose ``src`` and
-    ``dst``; ``shares`` is only read when ``library`` is given.
-    """
-
-    def __init__(
-        self,
-        pairs: list[Pair] | list[SeriesPair],
-        cond: np.ndarray,
-        probes: np.ndarray | None = None,
-        library: dict | None = None,
-    ):
+    def __init__(self, pairs: list[Pair], probes: np.ndarray | None = None):
         self.pairs = pairs
-        self.cond = cond
         self.probes = _tensor(probes) if probes is not None else None
         self.targets = (
-            composition_targets(pairs, library, probes.shape[0])
+            np.full((len(pairs), probes.shape[0]), 1.0 / probes.shape[0])
             if probes is not None
             else None
         )
@@ -107,8 +57,7 @@ class PairDataset(Dataset):
         return len(self.pairs)
 
     def __getitem__(self, i: int) -> dict[str, Tensor]:
-        pair = self.pairs[i]
-        sample = _series_sample(pair.src, pair.dst, self.cond)
+        sample = _pair_sample(self.pairs[i])
         if self.probes is not None:
             sample["probes"] = self.probes
             sample["target"] = _tensor(self.targets[i])
@@ -173,10 +122,7 @@ def full_batch(dataset: Dataset) -> dict[str, Tensor]:
 
 def slice_batch(batch: dict[str, Tensor], i: int) -> dict[str, Tensor]:
     """One sample of a full batch; the probe bank stays whole."""
-    out = {
-        k: v[i : i + 1]
-        for k, v in batch.items()
-        if k in ("x", "cond", "gr", "mask")
-    }
-    out["probes"] = batch["probes"]
+    out = {k: v[i : i + 1] for k, v in batch.items() if k in ("x", "cond", "gr")}
+    if "probes" in batch:
+        out["probes"] = batch["probes"]
     return out

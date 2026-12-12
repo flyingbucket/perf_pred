@@ -1,4 +1,4 @@
-"""Baselines: identity and per-channel log-affine translation (Task 5).
+"""Baselines: identity and per-channel log-affine translation.
 
 Affine fits live in log(rate + eps) space so a pure machine scaling is exactly
 representable; log1p would distort it.
@@ -10,11 +10,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
 from perf_pred.data.schemas import Pair
 
 EPS = 1e-6
-_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
 
 
 @dataclass
@@ -23,7 +21,7 @@ class Pred:
 
 
 def identity(pair: Pair) -> Pred:
-    return Pred(rates=pair.src.rates[_IDX].copy())
+    return Pred(rates=pair.src.rates.copy())
 
 
 def _fit(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
@@ -38,19 +36,19 @@ class AffineModel:
         self.coefs = coefs
 
     def predict(self, pair: Pair) -> Pred:
-        rates = np.empty((len(TARGET_CHANNELS), pair.src.rates.shape[1]))
+        rates = np.empty((pair.src.rates.shape[0], pair.src.rates.shape[1]))
         for ci, (a, b) in enumerate(self.coefs):
-            x = np.log(pair.src.rates[_IDX[ci]] + EPS)
+            x = np.log(pair.src.rates[ci] + EPS)
             rates[ci] = np.clip(np.exp(a * x + b) - EPS, 0, None)
         return Pred(rates=rates)
 
 
 def fit_affine(train: list[Pair]) -> AffineModel:
     coefs = []
-    for ci in range(len(TARGET_CHANNELS)):
+    for ci in range(train[0].src.rates.shape[0]):
         xs, ys = [], []
         for p in train:
-            s, d = p.src.rates[_IDX[ci]], p.dst.rates[_IDX[ci]]
+            s, d = p.src.rates[ci], p.dst.rates[ci]
             pos = (s > 0) & (d > 0)  # log-affine undefined at zero; skip those bins
             xs.append(np.log(s[pos] + EPS))
             ys.append(np.log(d[pos] + EPS))
