@@ -60,13 +60,13 @@ def load_pairs_corpus(
 def load_probe_bank(
     npz_root: Path, library: ProbeLibraryDoc, machine: str, T_m: int = 32
 ) -> ProbeBank:
-    """(L, 7, T_m) log1p target-machine probe rates plus missing probe names.
+    """(L, C, T_m) log1p per-instruction probe rates plus missing probe names.
 
     The probe bank goes through the same MicroEncoder as auxiliary micro
     series, so it must use the same rate transform as model_input(): raw
     counters reach 1e10 and overflow the encoder otherwise.
     """
-    bank: FloatArray = np.zeros((library["n"], 7, T_m), dtype=np.float64)
+    bank: FloatArray = np.zeros((library["n"], len(CHANNELS), T_m), dtype=np.float64)
     missing = []
     for i, probe in enumerate(library["probes"]):
         stem = probe["bench"][:-2] if probe["bench"].endswith("_r") else probe["bench"]

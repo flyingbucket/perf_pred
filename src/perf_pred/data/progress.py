@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 import polars as pl
 
+from perf_pred.data.channels import AXIS_CHANNEL
 from perf_pred.data.events import norm_event
 from perf_pred.data.schemas import ProgressSeries
 
@@ -81,34 +82,40 @@ def _edge_times(t_pts: np.ndarray, v_pts: np.ndarray, edges: np.ndarray) -> np.n
 def progress_from_parquet(
     df: pl.DataFrame, channels: list[str], T: int
 ) -> ProgressSeries:
-    """Convert perf rows for one run into a ``ProgressSeries`` of width ``T``."""
+    """Convert perf rows for one run into a per-instruction ``ProgressSeries``.
+
+    Bins are equal-instruction, so counts per bin divided by ``i_total / T``
+    give events per retired instruction directly.  No wall time is used.
+    """
     pts = {c: _channel_points(df, c) for c in channels}
-    it, iv, _, _, span_s = pts["instructions:u"]
+    pts[AXIS_CHANNEL] = _channel_points(df, AXIS_CHANNEL)
+    it, iv, _, _, _ = pts[AXIS_CHANNEL]
     i_total = float(iv[-1])
+    if i_total <= 0:
+        raise ValueError("run retired no instructions: cannot build a progress axis")
     edges = np.arange(T + 1) / T * i_total
     tk = _edge_times(it, iv, edges)  # progress-fraction of the instructions run
-    d = np.diff(tk) * span_s  # wall seconds per progress bin
+    bin_width = 1.0 / T
+    per_bin_instructions = i_total / T
     rates = np.empty((len(channels), T))
     coverage = np.empty((len(channels), T))
     for ci, c in enumerate(channels):
         tc, vc, gaps, _, _ = pts[c]
         v_at = np.interp(tk, tc, vc)
-        rates[ci] = (v_at[1:] - v_at[:-1]) / d
+        # Equal instructions per bin: the denominator is constant, so the
+        # source's magnitude scale survives and no wall time is involved.
+        rates[ci] = (v_at[1:] - v_at[:-1]) / per_bin_instructions
         overlap = np.zeros(T)
         for gs, ge in gaps:
-            overlap += (
-                np.clip(np.minimum(ge, tk[1:]) - np.maximum(gs, tk[:-1]), 0, None)
-                * span_s
-            )
-        coverage[ci] = 1.0 - overlap / d
+            overlap += np.clip(np.minimum(ge, tk[1:]) - np.maximum(gs, tk[:-1]), 0, None)
+        coverage[ci] = 1.0 - overlap / bin_width
     meta = {
-        "wall_total": float(span_s),
         "T": T,
         "channels": list(channels),
         "machine": df["machine"][0] if "machine" in df.columns else None,
     }
     return ProgressSeries(
-        rates=rates, durations=d, i_total=i_total, coverage=coverage, meta=meta
+        rates=rates, i_total=i_total, coverage=coverage, meta=meta
     )
 
 

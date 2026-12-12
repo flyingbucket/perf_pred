@@ -23,18 +23,17 @@ from torch import nn
 from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
 
 _TARGET_IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
-_DUR_ROW = len(CHANNELS)
 
 
-def reconstruct(x: torch.Tensor, delta_rates: torch.Tensor, delta_dur: torch.Tensor):
-    """Source log1p rates (TARGET order) + delta, source log duration + delta."""
-    return x[:, _TARGET_IDX, :] + delta_rates, x[:, _DUR_ROW, :] + delta_dur
+def reconstruct(x: torch.Tensor, delta_rates: torch.Tensor):
+    """Source log1p rates (TARGET order) plus the predicted delta."""
+    return x[:, _TARGET_IDX, :] + delta_rates
 
 
 class ProbeEncoder(nn.Module):
-    """(B, L, 7, T_m) probe series -> (B, L, d_model) probe tokens."""
+    """(B, L, C, T_m) probe series -> (B, L, d_model) probe tokens."""
 
-    def __init__(self, channels: int = 7, hidden: int = 32, d_model: int = 64):
+    def __init__(self, channels: int = len(CHANNELS), hidden: int = 32, d_model: int = 64):
         super().__init__()
         self.c1 = nn.Conv1d(channels, hidden, 3, padding=1)
         self.c2 = nn.Conv1d(hidden, hidden, 3, padding=1)
@@ -152,7 +151,7 @@ def bin_layout(
 
 
 class ProgressTransformer(nn.Module):
-    """Input (B, 8, T) -> rate/duration deltas plus probe attention.
+    """Input (B, C, T) -> rate deltas plus probe attention.
 
     ``mode`` selects the probe path: ``off`` (none), ``uniform`` (fixed average
     probe context), or ``attn`` (learned cross-attention).  The output head is
@@ -174,7 +173,7 @@ class ProgressTransformer(nn.Module):
     ):
         super().__init__()
         self.stem = nn.Sequential(
-            nn.Conv1d(8, stem_channels, 5, padding=2),
+            nn.Conv1d(len(CHANNELS), stem_channels, 5, padding=2),
             nn.GELU(),
             nn.Conv1d(stem_channels, stem_channels, 5, padding=4, dilation=2),
             nn.GELU(),
@@ -197,7 +196,10 @@ class ProgressTransformer(nn.Module):
             nn.GELU(),
             nn.Linear(self.rel_dim, self.rel_dim),
         )
-        self.out = nn.Linear(d_model + self.rel_dim + 8 + stem_channels, 7)
+        self.out = nn.Linear(
+            d_model + self.rel_dim + len(CHANNELS) + stem_channels,
+            len(TARGET_CHANNELS),
+        )
         nn.init.zeros_(self.out.weight)
         nn.init.zeros_(self.out.bias)
         self.window = window
@@ -258,4 +260,4 @@ class ProgressTransformer(nn.Module):
         rel = self.rel(u.unsqueeze(-1)).unsqueeze(0).expand(ctx.shape[0], -1, -1)
         z = torch.cat([ctx, rel, raw, local.transpose(1, 2)], dim=-1)
         out = self.out(z)
-        return out[..., : len(TARGET_CHANNELS)].transpose(1, 2), out[..., -1], weights
+        return out.transpose(1, 2), weights

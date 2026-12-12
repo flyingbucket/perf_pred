@@ -1,27 +1,30 @@
-"""Task 2 tests: progress-axis reparameterization."""
+"""Task 2 tests: per-instruction progress-axis reparameterization."""
 
 import numpy as np
 import polars as pl
 
-from perf_pred.data.prep import CHANNELS, norm_event
+from perf_pred.data.channels import AXIS_CHANNEL, CHANNELS, REQUIRED_EVENTS
+from perf_pred.data.prep import norm_event
 from perf_pred.data.reparam import to_progress
 
 T = 128
 DT_NS = 100_000_000
+# Multiplier of the instruction stream for each translated channel.
+MULT = {c: float(i + 2) for i, c in enumerate(CHANNELS)}
 
 
 def synthetic_df(seed: int = 1, plateau: bool = False, n: int = 2000) -> pl.DataFrame:
     rng = np.random.default_rng(seed)
     rows = []
-    for ci, ev in enumerate(CHANNELS):
-        a = 1e6 * (ci + 1) * rng.uniform(0.8, 1.2)
-        b = a * rng.uniform(0.3, 3.0)
+    for ci, ev in enumerate(REQUIRED_EVENTS):
         for j in range(n):
-            rate = a if j < n // 2 else b
-            if ev == "instructions:u":
-                rate = 1e9
+            if ev == AXIS_CHANNEL:
+                inst = 1e9
                 if plateau and 800 <= j < 1000:
-                    rate = 0.0
+                    inst = 0.0
+                value = inst
+            else:
+                value = MULT[ev] * 1e9 * rng.uniform(0.999, 1.001)
             t = 1_000_000_000 + j * DT_NS
             rows.append(
                 {
@@ -33,7 +36,7 @@ def synthetic_df(seed: int = 1, plateau: bool = False, n: int = 2000) -> pl.Data
                     "event_group": f"g{ci}",
                     "timestamp_mono_ns": t,
                     "event": ev,
-                    "value": int(round(rate * DT_NS / 1e9)),
+                    "value": int(round(value * DT_NS / 1e9)),
                     "unit": "",
                     "enabled_ns": DT_NS,
                     "running_ns": DT_NS,
@@ -41,10 +44,6 @@ def synthetic_df(seed: int = 1, plateau: bool = False, n: int = 2000) -> pl.Data
                 }
             )
     return pl.DataFrame(rows)
-
-
-def synthetic_df_with_instruction_plateau() -> pl.DataFrame:
-    return synthetic_df(seed=1, plateau=True)
 
 
 def total_counts(df: pl.DataFrame) -> np.ndarray:
@@ -56,47 +55,38 @@ def total_counts(df: pl.DataFrame) -> np.ndarray:
     return np.array([m[c] for c in CHANNELS], dtype=float)
 
 
-def wall_duration(df: pl.DataFrame) -> float:
-    # first sample ends one interval after the (unobserved) run start
-    return (df["timestamp_mono_ns"].max() - df["timestamp_mono_ns"].min() + DT_NS) / 1e9
-
-
-def test_single_sample_channel_uses_seconds_not_nanoseconds():
-    """A lone sample has no dt; the fallback must be 0.1 s, not 1e8 s."""
-    df = synthetic_df(n=200).filter(
-        (pl.col("event") != "dtlb-load-misses:u")
-        | (pl.col("timestamp_mono_ns") == pl.col("timestamp_mono_ns").min())
-    )
-    ps = to_progress(df, CHANNELS, T)
-    assert np.isfinite(ps.durations).all()
-    assert ps.durations.max() < 10.0
+def test_rates_are_per_instruction():
+    """A channel at k events per instruction has rate k in every bin, regardless
+    of wall clock: the shape test that per-second rates could never pass."""
+    ps = to_progress(synthetic_df(), CHANNELS, T)
+    for ci, c in enumerate(CHANNELS):
+        assert np.allclose(ps.rates[ci], MULT[c], rtol=1e-3), c
 
 
 def test_count_conservation():
     df = synthetic_df()
     ps = to_progress(df, CHANNELS, T=T)
-    assert np.allclose(
-        (ps.rates * ps.durations).sum(axis=1), total_counts(df), rtol=1e-9
-    )
+    per_bin = ps.i_total / T
+    assert np.allclose(ps.rates.sum(axis=1) * per_bin, total_counts(df), rtol=1e-9)
 
 
-def test_shape_and_positive_durations():
+def test_shape():
     ps = to_progress(synthetic_df(), CHANNELS, T=T)
-    assert ps.rates.shape == (7, 128) and ps.durations.shape == (128,)
-    assert (ps.durations > 0).all()
+    assert ps.rates.shape == (len(CHANNELS), 128)
+    assert not hasattr(ps, "durations")
 
 
-def test_plateau_spread_keeps_total_time():
-    df = synthetic_df_with_instruction_plateau()
-    ps = to_progress(df, CHANNELS, T=T)
-    assert abs(ps.durations.sum() - wall_duration(df)) < 1e-6
-    assert (ps.durations > 0).all()
+def test_instruction_plateau_keeps_axis():
+    """A stalled instruction window must not poison the axis or the rates."""
+    ps = to_progress(synthetic_df(plateau=True), CHANNELS, T=T)
+    assert np.isfinite(ps.rates).all()
+    assert ps.i_total > 0
 
 
-def test_instructions_bin_counts_constant():
+def test_instructions_not_a_channel():
     ps = to_progress(synthetic_df(), CHANNELS, T=T)
-    ic = ps.rates[CHANNELS.index("instructions:u")] * ps.durations
-    assert np.allclose(ic, ps.i_total / 128, rtol=1e-9)
+    assert "instructions:u" not in CHANNELS
+    assert ps.rates.shape[0] == len(CHANNELS)
 
 
 def test_two_machines_same_shape():

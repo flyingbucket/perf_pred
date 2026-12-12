@@ -3,15 +3,15 @@ from pathlib import Path
 import numpy as np
 
 from perf_pred.data.npz_io import read_progress, write_progress
+from perf_pred.data.channels import CHANNELS
 from perf_pred.data.schemas import ProgressSeries
 
 
 def _ps(t: int, value: float) -> ProgressSeries:
     return ProgressSeries(
-        rates=np.full((7, t), value),
-        durations=np.full(t, 0.5),
+        rates=np.full((len(CHANNELS), t), value),
         i_total=1.0,
-        coverage=np.ones((7, t)),
+        coverage=np.ones((len(CHANNELS), t)),
         meta={"T": t},
     )
 
@@ -25,7 +25,7 @@ def test_write_progress_roundtrips_arbitrary_bins(tmp_path: Path):
     )
     for t, value in ((32, 1.0), (64, 2.0), (1024, 3.0)):
         ps, _ = read_progress(path, T=t)
-        assert ps.rates.shape == (7, t)
+        assert ps.rates.shape == (len(CHANNELS), t)
         assert np.allclose(ps.rates, value)
 
 

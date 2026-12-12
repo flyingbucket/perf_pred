@@ -29,7 +29,7 @@ Static / signature branch::
     data/machines/<machine>/static.toml
         --features.vector--> (20,)
         --features.cond_vector--> (40,)
-    ProgressSeries --features.signature--> (16,)
+    ProgressSeries --features.signature--> (12,)
     probe_library.build_library--> data/demo/probe_library.json
 """
 

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from perf_pred.data.channels import CHANNELS
 from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
 from perf_pred.training.datasets import (
     PairDataset,
@@ -20,10 +21,9 @@ from perf_pred.training.datasets import (
 def _series(seed: int, t: int = 32) -> ProgressSeries:
     rng = np.random.default_rng(seed)
     return ProgressSeries(
-        rates=rng.uniform(1, 10, (7, t)),
-        durations=np.full(t, 0.5),
+        rates=rng.uniform(1, 10, (len(CHANNELS), t)),
         i_total=1e10,
-        coverage=np.ones((7, t)),
+        coverage=np.ones((len(CHANNELS), t)),
         meta={},
     )
 
@@ -49,7 +49,7 @@ def _series_pair(i: int, shares: dict | None = None) -> SeriesPair:
 
 
 def _probes() -> np.ndarray:
-    return np.random.default_rng(0).uniform(1, 5, (3, 7, 32))
+    return np.random.default_rng(0).uniform(1, 5, (3, len(CHANNELS), 32))
 
 
 def _lib() -> dict:
@@ -66,10 +66,10 @@ def _lib() -> dict:
 def test_sample_schema_and_shapes():
     ds = PairDataset([_pair(i) for i in range(4)], condition_vector(), probes=_probes())
     s = ds[0]
-    assert set(s) == {"x", "cond", "gr", "gd", "mask", "target", "probes"}
-    assert tuple(s["x"].shape) == (8, 32)
+    assert set(s) == {"x", "cond", "gr", "mask", "target", "probes"}
+    assert tuple(s["x"].shape) == (len(CHANNELS), 32)
     assert tuple(s["gr"].shape) == (6, 32)
-    assert tuple(s["probes"].shape) == (3, 7, 32)
+    assert tuple(s["probes"].shape) == (3, len(CHANNELS), 32)
     assert torch.isclose(s["target"].sum(), torch.tensor(1.0))
 
 
@@ -93,9 +93,9 @@ def test_target_is_uniform_without_shares():
 def test_collate_keeps_one_probe_bank():
     ds = PairDataset([_pair(i) for i in range(4)], condition_vector(), probes=_probes())
     batch = collate([ds[i] for i in range(4)])
-    assert tuple(batch["x"].shape) == (4, 8, 32)
+    assert tuple(batch["x"].shape) == (4, len(CHANNELS), 32)
     assert tuple(batch["target"].shape) == (4, 3)
-    assert tuple(batch["probes"].shape) == (3, 7, 32)
+    assert tuple(batch["probes"].shape) == (3, len(CHANNELS), 32)
 
 
 def test_loader_shuffle_is_seeded_and_complete():

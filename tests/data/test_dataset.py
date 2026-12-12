@@ -10,7 +10,8 @@ from perf_pred.data.dataset import (
     pair_mask,
     split_by_benchmark,
 )
-from perf_pred.data.prep import CHANNELS, TARGET_CHANNELS, build_manifest
+from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.prep import build_manifest
 from perf_pred.data.reparam import ProgressSeries
 from perf_pred.data.schemas import Manifest
 
@@ -20,10 +21,9 @@ PROCESSED = Path("data/processed")
 def _ps(seed: int) -> ProgressSeries:
     rng = np.random.default_rng(seed)
     return ProgressSeries(
-        rates=rng.uniform(1, 10, (7, 128)),
-        durations=np.full(128, 1.5),
+        rates=rng.uniform(1, 10, (len(CHANNELS), 128)),
         i_total=1e11,
-        coverage=np.ones((7, 128)),
+        coverage=np.ones((len(CHANNELS), 128)),
         meta={},
     )
 
@@ -77,7 +77,7 @@ def test_cond_dim_and_input_channels():
     m = build_manifest(PROCESSED)
     p = load_pairs(m, PROCESSED, T=128)[0]
     assert p.cond.shape == (40,)
-    assert model_input(p.src).shape == (8, 128)
+    assert model_input(p.src).shape == (len(CHANNELS), 128)
 
 
 def test_load_pairs_direction_tp_to_desktop():
@@ -98,8 +98,8 @@ def test_pairs_use_per_size_bins():
     ref = [p for p in m.pairs if p["size"] == "ref" and not p["dropped_reason"]][0]
     one = Manifest(pairs=[ref])
     p = load_pairs(one, PROCESSED, bins=bins)[0]
-    assert model_input(p.src).shape == (8, 64)
-    assert model_input(p.dst).shape == (8, 64)
+    assert model_input(p.src).shape == (len(CHANNELS), 64)
+    assert model_input(p.dst).shape == (len(CHANNELS), 64)
 
 
 def test_pair_mask_targets_six_channels_and_holes():

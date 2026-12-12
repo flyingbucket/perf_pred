@@ -28,12 +28,12 @@ MASK_COVERAGE = 0.8
 
 
 def model_input(ps: ProgressSeries) -> np.ndarray:
-    """(8, T): seven log1p rate rows plus one log duration row."""
+    """(C, T): log1p per-instruction rates, one row per channel."""
     return ps.model_input()
 
 
 def pair_mask(ps: ProgressSeries) -> np.ndarray:
-    """(6, T) 0/1 mask over TARGET_CHANNELS; bins with coverage < 0.8 are 0."""
+    """(C, T) 0/1 mask over TARGET_CHANNELS; bins with coverage < 0.8 are 0."""
     return ps.target_mask(MASK_COVERAGE)
 
 

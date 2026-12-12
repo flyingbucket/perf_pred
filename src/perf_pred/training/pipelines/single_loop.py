@@ -97,9 +97,9 @@ def _splits(cfg: RunCfg, data: dict) -> dict:
 
 
 def _loss(spec, model, aux, batch, mode, cfg: RunCfg, lam_aux: float = 0.0):
-    (pr, pd), signal = spec.forward(model, aux, batch, mode)
+    pr, signal = spec.forward(model, aux, batch, mode)
     loss, _, _ = demo_loss(
-        pr, pd, batch["gr"], batch["gd"], lam=cfg.lam, weight=batch["mask"]
+        pr, batch["gr"], lam=cfg.lam, weight=batch["mask"]
     )
     aux_loss = spec.aux_loss(aux, batch, signal, mode)
     if lam_aux > 0 and aux_loss is not None:
@@ -417,9 +417,7 @@ def run(ctx) -> PipelineResult:
 def markdown(r: dict) -> str:
     cols = [
         "log1p_rmse",
-        "total_count_logratio",
-        "duration_log_rmse",
-        "runtime_logratio",
+        "total_rate_logratio",
         "shape_kl",
     ]
     lines = [

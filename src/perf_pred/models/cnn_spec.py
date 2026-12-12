@@ -59,8 +59,8 @@ def _forward(model, aux, batch, mode: str, probe_mask=None) -> Prediction:
             )
         else:
             weights = aux(batch["x"], batch["probes"])[0]
-    dr, dd = model(batch["x"], batch["cond"], probes, weights)
-    return cnn_reconstruct(batch["x"], dr, dd), weights
+    dr = model(batch["x"], batch["cond"], probes, weights)
+    return cnn_reconstruct(batch["x"], dr), weights
 
 
 def _aux_loss(aux, batch, signal, mode: str) -> Tensor | None:
@@ -76,7 +76,7 @@ def _drop_test(model, aux, full, pairs, mode: str) -> dict:
         gt = _pred_from_series(p.dst)
         mask = pair_mask(p.dst)
         with torch.no_grad():
-            (_, _), signal = _forward(model, aux, batch, "ranker")
+            _, signal = _forward(model, aux, batch, "ranker")
         w = signal[0]
         variants = {"full": w}
         for name, pick in (
@@ -92,9 +92,9 @@ def _drop_test(model, aux, full, pairs, mode: str) -> dict:
         for name, wd in variants.items():
             with torch.no_grad():
                 probes = expand_probes(batch["probes"], batch["x"].shape[0])
-                dr, dd = model(batch["x"], batch["cond"], probes, wd.unsqueeze(0))
-                pr, pd = cnn_reconstruct(batch["x"], dr, dd)
-            scores[name] = metrics(pred_from_tensors(pr, pd), gt, mask)["log1p_rmse"]
+                dr = model(batch["x"], batch["cond"], probes, wd.unsqueeze(0))
+                pr = cnn_reconstruct(batch["x"], dr)
+            scores[name] = metrics(pred_from_tensors(pr), gt, mask)["log1p_rmse"]
         full_rmse.append(scores["full"])
         top.append(scores["drop_top"] - scores["full"])
         bottom.append(scores["drop_bottom"] - scores["full"])
@@ -114,7 +114,7 @@ def _weight_report(model, aux, full, pairs, library, mode: str) -> dict:
     for i, p in enumerate(pairs):
         batch = slice_batch(full, i)
         with torch.no_grad():
-            (_, _), signal = _forward(model, aux, batch, "ranker")
+            _, signal = _forward(model, aux, batch, "ranker")
         w = signal[0]
         entropies.append(float(-(w * torch.log(w + 1e-8)).sum()))
         top1[names[int(torch.argmax(w))]] += 1

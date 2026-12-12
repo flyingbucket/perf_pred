@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import torch
 
+from perf_pred.data.channels import CHANNELS
 from perf_pred.models.ranker import ProbeTokenEncoder, Ranker, RankerEncoder
 
 
 def _inputs(b: int = 4, l: int = 16, t: int = 128, tm: int = 32):
     torch.manual_seed(0)
-    return torch.randn(b, 8, t), torch.rand(l, 7, tm)
+    return torch.randn(b, len(CHANNELS), t), torch.rand(l, len(CHANNELS), tm)
 
 
 def test_encoder_shapes():

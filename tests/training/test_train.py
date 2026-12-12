@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from perf_pred.data.channels import CHANNELS
 from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
 from perf_pred.models.registry import MODELS
 from perf_pred.models.transformer import ProgressTransformer
@@ -23,10 +24,9 @@ from perf_pred.training.train import run
 def _series(seed: int, t: int = 32) -> ProgressSeries:
     rng = np.random.default_rng(seed)
     return ProgressSeries(
-        rates=rng.uniform(1, 10, (7, t)),
-        durations=np.full(t, 0.5),
+        rates=rng.uniform(1, 10, (len(CHANNELS), t)),
         i_total=1e10,
-        coverage=np.ones((7, t)),
+        coverage=np.ones((len(CHANNELS), t)),
         meta={},
     )
 
@@ -73,7 +73,7 @@ def _data() -> dict:
     return {
         "hybrid": [_series_pair(i) for i in range(12)],
         "big": big,
-        "probes": np.random.default_rng(0).uniform(1, 5, (4, 7, 32)),
+        "probes": np.random.default_rng(0).uniform(1, 5, (4, len(CHANNELS), 32)),
         "library": _library(),
         "probe_missing": [],
     }

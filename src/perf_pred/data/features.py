@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from perf_pred.data.channels import CHANNELS
 from perf_pred.data.layout import DEFAULT_LAYOUT, DataLayout
 from perf_pred.data.schemas import FloatArray, ProgressSeries, SignatureStats
 
@@ -99,16 +100,14 @@ def cond_vector(layout: DataLayout = DEFAULT_LAYOUT) -> FloatArray:
     )
 
 
-SIGNATURE_FEATURES = (
-    [f"mean_rate_{i}" for i in range(7)]
-    + [f"std_rate_{i}" for i in range(7)]
-    + ["mean_log_dur", "std_log_dur"]
-)
+SIGNATURE_FEATURES = [f"mean_rate_{i}" for i in range(len(CHANNELS))] + [
+    f"std_rate_{i}" for i in range(len(CHANNELS))
+]
 SIGNATURE_DIM = len(SIGNATURE_FEATURES)
 
 
 def signature(ps: ProgressSeries) -> FloatArray:
-    """(16,) descriptor of one program's execution shape."""
+    """2C-d descriptor of one program's per-instruction execution shape."""
     return ps.signature()
 
 

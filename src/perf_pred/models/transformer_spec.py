@@ -46,10 +46,10 @@ def _forward(model, aux, batch, mode: str, probe_mask=None) -> Prediction:
     probes = (
         expand_probes(batch["probes"], batch["x"].shape[0]) if mode != "off" else None
     )
-    dr, dd, attn = model(
+    dr, attn = model(
         batch["x"], batch["cond"], probes, mode=mode, probe_mask=probe_mask
     )
-    return transformer_reconstruct(batch["x"], dr, dd), attn
+    return transformer_reconstruct(batch["x"], dr), attn
 
 
 def _no_decay(model, aux) -> list[Tensor]:
@@ -67,7 +67,7 @@ def _drop_test(model, aux, full, pairs, mode: str) -> dict:
         gt = _pred_from_series(p.dst)
         mask = pair_mask(p.dst)
         with torch.no_grad():
-            (_, _), attn = _forward(model, aux, batch, "attn")
+            _, attn = _forward(model, aux, batch, "attn")
         w = attn.mean(dim=1)[0]
         scores = {}
         for name, pick in (
@@ -82,8 +82,8 @@ def _drop_test(model, aux, full, pairs, mode: str) -> dict:
                 )
                 probe_mask[0, pick] = True
             with torch.no_grad():
-                (pr, pd), _ = _forward(model, aux, batch, "attn", probe_mask)
-            scores[name] = metrics(pred_from_tensors(pr, pd), gt, mask)["log1p_rmse"]
+                pr, _ = _forward(model, aux, batch, "attn", probe_mask)
+            scores[name] = metrics(pred_from_tensors(pr), gt, mask)["log1p_rmse"]
         full_rmse.append(scores["full"])
         top.append(scores["drop_top"] - scores["full"])
         bottom.append(scores["drop_bottom"] - scores["full"])
@@ -103,7 +103,7 @@ def _weight_report(model, aux, full, pairs, library, mode: str) -> dict:
     for i, p in enumerate(pairs):
         batch = slice_batch(full, i)
         with torch.no_grad():
-            (_, _), attn = _forward(model, aux, batch, "attn")
+            _, attn = _forward(model, aux, batch, "attn")
         w = attn.mean(dim=1)[0]
         entropies.append(float(-(w * torch.log(w + 1e-8)).sum()))
         top1[names[int(torch.argmax(w))]] += 1

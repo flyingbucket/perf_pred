@@ -36,9 +36,7 @@ def test_markdown_has_one_metric_table_and_a_mean_table():
             "fold": 0,
             "mode": "attn",
             "log1p_rmse": 1.0,
-            "total_count_logratio": 0.5,
-            "duration_log_rmse": 0.4,
-            "runtime_logratio": 0.3,
+            "total_rate_logratio": 0.5,
             "shape_kl": 0.2,
         }
     ]

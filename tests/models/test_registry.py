@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import torch
 
+from perf_pred.data.channels import CHANNELS
+
 from perf_pred.models.registry import MODELS, get_model
 from perf_pred.models.variants import CNN_VARIANTS, VARIANTS
 
@@ -47,9 +49,9 @@ def test_transformer_forward_follows_width():
     spec = MODELS["transformer"]
     model = spec.build(_cfg(), VARIANTS["attn"])
     for t in (32, 128, 256):
-        batch = {"x": torch.randn(2, 8, t), "cond": torch.randn(2, 40)}
-        (pr, pd), signal = spec.forward(model, None, batch, "off")
-        assert pr.shape == (2, 6, t) and pd.shape == (2, t)
+        batch = {"x": torch.randn(2, len(CHANNELS), t), "cond": torch.randn(2, 40)}
+        pr, signal = spec.forward(model, None, batch, "off")
+        assert pr.shape == (2, 6, t)
         assert signal is None
 
 
@@ -57,9 +59,9 @@ def test_cnn_forward_follows_width():
     spec = MODELS["cnn-film"]
     model = spec.build(_cfg(), CNN_VARIANTS["scratch"])
     for t in (32, 128, 256):
-        batch = {"x": torch.randn(2, 8, t), "cond": torch.randn(2, 40)}
-        (pr, pd), signal = spec.forward(model, None, batch, "off")
-        assert pr.shape == (2, 6, t) and pd.shape == (2, t)
+        batch = {"x": torch.randn(2, len(CHANNELS), t), "cond": torch.randn(2, 40)}
+        pr, signal = spec.forward(model, None, batch, "off")
+        assert pr.shape == (2, 6, t)
         assert signal is None
 
 
@@ -70,11 +72,11 @@ def test_cnn_ranker_variant_builds_aux_and_returns_weights():
     aux = spec.build_aux(_cfg(), variant, 4)
     assert aux is not None
     batch = {
-        "x": torch.randn(2, 8, 128),
+        "x": torch.randn(2, len(CHANNELS), 128),
         "cond": torch.randn(2, 40),
-        "probes": torch.rand(4, 7, 32),
+        "probes": torch.rand(4, len(CHANNELS), 32),
     }
-    (pr, _pd), signal = spec.forward(model, aux, batch, "ranker")
+    pr, signal = spec.forward(model, aux, batch, "ranker")
     assert pr.shape == (2, 6, 128)
     assert signal.shape == (2, 4)
 

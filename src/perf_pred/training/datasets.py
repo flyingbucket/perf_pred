@@ -5,13 +5,12 @@ this module is the only place that turns them into tensor samples and batches.
 
 One sample:
 
-    x      (8, T)    source log1p rates + log duration
+    x      (C, T)    source log1p per-instruction rates
     cond   (40,)     static machine-pair features
-    gr     (6, T)    target rates in TARGET_CHANNELS order
-    gd     (T,)      target bin durations
-    mask   (6, T)    coverage mask over target channels
+    gr     (C, T)    target per-instruction rates in TARGET_CHANNELS order
+    mask   (C, T)    coverage mask over target channels
     target (L,)      probe distribution from composition shares, else uniform
-    probes (L,7,Tm)  shared probe bank, attached once per batch
+    probes (L,C,Tm)  shared probe bank, attached once per batch
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ from perf_pred.data.probe_library import composition_target
 from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
 
 _IDX = [CHANNELS.index(c) for c in TARGET_CHANNELS]
-_STACKED = ("x", "cond", "gr", "gd", "mask", "target")
+_STACKED = ("x", "cond", "gr", "mask", "target")
 
 
 def _tensor(a: Any) -> Tensor:
@@ -63,7 +62,6 @@ def _series_sample(
         "x": _tensor(model_input(src)),
         "cond": _tensor(cond),
         "gr": _tensor(dst.rates[_IDX]),
-        "gd": _tensor(dst.durations),
         "mask": _tensor(pair_mask(dst)),
     }
 
@@ -172,7 +170,7 @@ def slice_batch(batch: dict[str, Tensor], i: int) -> dict[str, Tensor]:
     out = {
         k: v[i : i + 1]
         for k, v in batch.items()
-        if k in ("x", "cond", "gr", "gd", "mask")
+        if k in ("x", "cond", "gr", "mask")
     }
     out["probes"] = batch["probes"]
     return out

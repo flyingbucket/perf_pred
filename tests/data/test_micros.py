@@ -4,7 +4,7 @@ import numpy as np
 import polars as pl
 
 from perf_pred.data.micros import duration_status, load_micro_series, parse_perf_csv
-from perf_pred.data.prep import CHANNELS
+from perf_pred.data.channels import REQUIRED_EVENTS
 
 
 def test_parse_perf_csv_counts_and_timestamps(tmp_path):
@@ -38,13 +38,11 @@ def test_load_micro_series_shape(tmp_path):
     for gi, group in enumerate(["base", "cache", "tlb"]):
         rows = []
         evs = (
-            CHANNELS[:4]
+            REQUIRED_EVENTS[:4]
             if group == "base"
-            else (
-                ["l1-dcache-loads:u", "l1-dcache-load-misses:u"]
-                if group == "cache"
-                else ["dtlb-load-misses:u"]
-            )
+            else REQUIRED_EVENTS[4:6]
+            if group == "cache"
+            else REQUIRED_EVENTS[6:]
         )
         for ev in evs:
             for j in range(200):
@@ -67,5 +65,4 @@ def test_load_micro_series_shape(tmp_path):
                 )
         pl.DataFrame(rows).write_parquet(tmp_path / f"{group}.parquet")
     ps = load_micro_series(tmp_path, T_m=32)
-    assert ps.rates.shape == (7, 32)
-    assert (ps.durations > 0).all()
+    assert ps.rates.shape == (6, 32)

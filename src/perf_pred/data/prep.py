@@ -16,13 +16,13 @@ from pathlib import Path
 
 import polars as pl
 
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
+from perf_pred.data.channels import REQUIRED_EVENTS
 from perf_pred.data.events import norm_event, norm_expr as _norm_expr
 from perf_pred.data.schemas import Manifest, ManifestEntry
 
 MAX_NULL_FRAC = 0.05
 # A progress series needs wall time to bin. SPEC "test" workloads finish in
-# milliseconds and yield a handful of samples, so their per-bin durations carry
+# milliseconds and yield a handful of samples, so their per-bin samples carry
 # no signal. Require real runtime and enough samples for T=128 bins.
 MIN_RUN_SPAN_S = 5.0
 MIN_RUN_ROWS = 200
@@ -94,7 +94,7 @@ def _select_good_runs(
     for g in sorted(groups):
         gd = df.filter(pl.col("event_group") == g)
         carried = set(gd.with_columns(_norm_expr().alias("ev"))["ev"].unique()) & set(
-            CHANNELS
+            REQUIRED_EVENTS
         )
         if not carried:
             continue  # group carries none of our channels: irrelevant, not a failure
@@ -105,7 +105,7 @@ def _select_good_runs(
         pick = None
         for rid in ids:
             if quality_gate(
-                gd.filter(pl.col("run_id") == rid), CHANNELS, min_rows=min_rows
+                gd.filter(pl.col("run_id") == rid), REQUIRED_EVENTS, min_rows=min_rows
             ):
                 pick = rid
                 break
@@ -119,7 +119,7 @@ def _select_good_runs(
             .with_columns(_norm_expr().alias("ev"))["ev"]
             .unique()
         )
-        missing = set(CHANNELS) - covered
+        missing = set(REQUIRED_EVENTS) - covered
         if missing:
             failed.append("missing:" + ",".join(sorted(missing)))
     return chosen, failed

@@ -42,9 +42,7 @@ from perf_pred.training.train import _load_data
 
 METRICS = [
     "log1p_rmse",
-    "total_count_logratio",
-    "duration_log_rmse",
-    "runtime_logratio",
+    "total_rate_logratio",
     "shape_kl",
 ]
 BASELINES = ("identity", "affine")

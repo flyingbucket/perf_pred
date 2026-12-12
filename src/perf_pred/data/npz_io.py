@@ -2,9 +2,12 @@
 
 This is the only place that knows the on-disk key schema::
 
-    rates / durations / coverage                  # 32 bins
-    rates{T} / durations{T} / coverage{T}         # any other width T
-    meta                                          # JSON blob
+    rates / coverage                  # 32 bins
+    rates{T} / coverage{T}            # any other width T
+    meta                              # JSON blob
+
+``durations`` keys from older files are ignored on read and never written:
+every series is per instruction now.
 
 ``micro_adapter`` writes through this module and ``corpus`` reads through it,
 so the key names cannot drift between producer and consumer.
@@ -34,7 +37,6 @@ def write_progress(
     for t, ps in series.items():
         suffix = "" if t == 32 else str(t)
         arrays[f"rates{suffix}"] = ps.rates
-        arrays[f"durations{suffix}"] = ps.durations
         arrays[f"coverage{suffix}"] = ps.coverage
     arrays["meta"] = json.dumps(meta)
     np.savez(path, **arrays)
@@ -52,7 +54,6 @@ def read_progress(path: Path, T: int = 32) -> tuple[ProgressSeries, dict]:
     rates: FloatArray = np.asarray(z[f"rates{suffix}"], dtype=np.float64)
     ps = ProgressSeries(
         rates=rates,
-        durations=np.asarray(z[f"durations{suffix}"], dtype=np.float64),
         i_total=float(meta.get("i_total") or 1.0),
         coverage=np.asarray(z[f"coverage{suffix}"], dtype=np.float64),
         meta=meta,

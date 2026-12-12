@@ -26,7 +26,7 @@ from pathlib import Path
 
 import polars as pl
 
-from perf_pred.data.channels import CHANNELS
+from perf_pred.data.channels import CHANNELS, REQUIRED_EVENTS
 from perf_pred.data.events import norm_event
 from perf_pred.data.layout import DEFAULT_LAYOUT
 from perf_pred.data.npz_io import write_progress
@@ -179,7 +179,7 @@ def _incomplete_channels(df: pl.DataFrame) -> list[str]:
         for ev, enabled in zip(df["event"], df["enabled_ns"])
         if enabled and enabled > 0
     }
-    return [c for c in CHANNELS if c not in seen]
+    return [c for c in REQUIRED_EVENTS if c not in seen]
 
 
 def build_probe_npz(

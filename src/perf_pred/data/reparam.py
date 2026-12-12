@@ -77,10 +77,8 @@ def main() -> None:
         np.savez(
             args.out / f"{p['benchmark']}_{p['size']}.npz",
             src_rates=src.rates,
-            src_dur=src.durations,
             src_cov=src.coverage,
             dst_rates=dst.rates,
-            dst_dur=dst.durations,
             dst_cov=dst.coverage,
             meta=json.dumps({"pair": p, "src": src.meta, "dst": dst.meta}),
         )

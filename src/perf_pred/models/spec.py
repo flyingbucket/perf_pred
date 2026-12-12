@@ -12,19 +12,16 @@ from torch import Tensor
 
 from perf_pred.models.variants import Variant
 
-Prediction = tuple[Tensor, Tensor, Tensor | None]
+Prediction = tuple[Tensor, Tensor | None]
 
 
 def expand_probes(probes: Tensor, b: int) -> Tensor:
     return probes.unsqueeze(0).expand(b, -1, -1, -1)
 
 
-def pred_from_tensors(pr: Tensor, pd: Tensor) -> SimpleNamespace:
-    """Absolute rate/duration predictions from the model's relative heads."""
-    return SimpleNamespace(
-        rates=torch.expm1(pr[0]).clamp_min(0).numpy(),
-        durations=torch.exp(pd[0]).numpy(),
-    )
+def pred_from_tensors(pr: Tensor, attn: Tensor | None = None) -> SimpleNamespace:
+    """Absolute per-instruction rate predictions from the model's relative head."""
+    return SimpleNamespace(rates=torch.expm1(pr).clamp_min(0).numpy())
 
 
 @dataclass(frozen=True)

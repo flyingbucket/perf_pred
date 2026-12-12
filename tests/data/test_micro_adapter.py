@@ -6,7 +6,7 @@ import numpy as np
 import polars as pl
 
 from perf_pred.data.micro_adapter import build_micro_npz, build_probe_npz
-from perf_pred.data.prep import CHANNELS
+from perf_pred.data.channels import REQUIRED_EVENTS
 
 
 def test_build_micro_npz_per_config(tmp_path):
@@ -15,9 +15,9 @@ def test_build_micro_npz_per_config(tmp_path):
     t0 = 1_000_000_000
     rows = []
     for group, evs in [
-        ("base", CHANNELS[:4]),
-        ("cache", CHANNELS[4:6]),
-        ("tlb", CHANNELS[6:]),
+        ("base", REQUIRED_EVENTS[:4]),
+        ("cache", REQUIRED_EVENTS[4:6]),
+        ("tlb", REQUIRED_EVENTS[6:]),
     ]:
         for ev in evs:
             for j in range(200):
@@ -59,9 +59,9 @@ def test_build_micro_npz_per_config(tmp_path):
     res = build_micro_npz(tmp_path / "processed", report, out, bins=(32, 64, 128, 1024))
     assert res["configs"] == 1
     z = np.load(out / "magi_desktop" / "chase_cfg000.npz", allow_pickle=True)
-    assert z["rates"].shape == (7, 32)
-    assert z["rates64"].shape == (7, 64)
-    assert z["rates1024"].shape == (7, 1024)
+    assert z["rates"].shape == (6, 32)
+    assert z["rates64"].shape == (6, 64)
+    assert z["rates1024"].shape == (6, 1024)
     meta = json.loads(str(z["meta"]))
     assert meta["knobs"] == [3, 0, 0]
 
@@ -72,9 +72,9 @@ def test_build_probe_npz_and_library(tmp_path):
     t0 = 1_000_000_000
     rows = []
     for group, evs in [
-        ("base", CHANNELS[:4]),
-        ("cache", CHANNELS[4:6]),
-        ("tlb", CHANNELS[6:]),
+        ("base", REQUIRED_EVENTS[:4]),
+        ("cache", REQUIRED_EVENTS[4:6]),
+        ("tlb", REQUIRED_EVENTS[6:]),
     ]:
         for ev in evs:
             for j in range(200):
@@ -148,8 +148,8 @@ def test_probe_with_a_missing_event_group_is_skipped(tmp_path):
     t0 = 1_000_000_000
     rows = []
     for group, evs in [
-        ("cache", CHANNELS[4:6]),
-        ("tlb", CHANNELS[6:]),
+        ("cache", REQUIRED_EVENTS[4:6]),
+        ("tlb", REQUIRED_EVENTS[6:]),
     ]:
         for ev in evs:
             for j in range(20):
@@ -184,7 +184,7 @@ def test_probe_with_a_missing_event_group_is_skipped(tmp_path):
     assert res["skipped_incomplete"] == [
         {
             "bench": "probe_chase_llc_r",
-            "missing_channels": CHANNELS[:4],
+            "missing_channels": REQUIRED_EVENTS[:4],
         }
     ]
     assert not (out / "magi_desktop" / "probe_chase_llc.npz").exists()

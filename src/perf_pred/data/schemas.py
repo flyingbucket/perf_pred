@@ -60,9 +60,8 @@ class ProgressSeries:
 
     Shapes::
 
-        rates      (C, T)  events per second in each progress bin
-        durations  (T,)    wall seconds in each progress bin
-        coverage   (C, T)  fraction of bin wall time actually observed
+        rates      (C, T)  events per retired instruction in each progress bin
+        coverage   (C, T)  fraction of bin progress actually observed
         i_total    scalar  total per-copy instructions (progress-axis length)
         meta       dict    adapter metadata (knobs, composition, machine, ...)
 
@@ -72,25 +71,18 @@ class ProgressSeries:
     """
 
     rates: FloatArray
-    durations: FloatArray
     i_total: float
     coverage: FloatArray
     meta: dict[str, Any]
 
     def signature(self) -> FloatArray:
-        """16-d descriptor: log1p-rate mean/std (7+7) plus log-duration stats."""
+        """2C-d descriptor: log1p per-instruction rate mean/std over bins."""
         x = np.log1p(self.rates)
-        return np.concatenate(
-            [
-                x.mean(axis=1),
-                x.std(axis=1),
-                [np.log(self.durations).mean(), np.log(self.durations).std()],
-            ]
-        ).astype(np.float64)
+        return np.concatenate([x.mean(axis=1), x.std(axis=1)]).astype(np.float64)
 
     def model_input(self) -> FloatArray:
-        """(8, T): seven log1p rate rows plus one log duration row."""
-        return np.vstack([np.log1p(self.rates), np.log(self.durations)[None, :]])
+        """(C, T): log1p per-instruction rates, one row per channel."""
+        return np.log1p(self.rates)
 
     def target_mask(self, coverage_threshold: float = 0.8) -> FloatArray:
         """(6, T) 0/1 mask over TARGET_CHANNELS; low-coverage bins are 0."""
@@ -152,7 +144,7 @@ class ProbeLibraryDoc(TypedDict, total=False):
 class ProbeBank(NamedTuple):
     """Target-machine probe series for the model's dynamic condition.
 
-    ``values`` is ``(L, 7, T_m)`` log1p-transformed rates.  The named tuple
+    ``values`` is ``(L, C, T_m)`` log1p per-instruction rates.  The named tuple
     keeps the historical ``bank, missing = load_probe_bank(...)`` unpacking.
     """
 

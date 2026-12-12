@@ -24,10 +24,10 @@ def mode_metrics(
     for i, p in enumerate(pairs):
         batch = slice_batch(full, i)
         with torch.no_grad():
-            (pr, pd), _ = spec.forward(model, aux, batch, mode)
+            pr, _ = spec.forward(model, aux, batch, mode)
         acc.append(
             metrics(
-                pred_from_tensors(pr, pd),
+                pred_from_tensors(pr),
                 _pred_from_series(p.dst),
                 pair_mask(p.dst),
             )

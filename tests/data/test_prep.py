@@ -5,12 +5,8 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from perf_pred.data.prep import (
-    CHANNELS,
-    build_manifest,
-    quality_gate,
-    select_run,
-)
+from perf_pred.data.channels import CHANNELS
+from perf_pred.data.prep import build_manifest, quality_gate, select_run
 
 PROCESSED = Path("data/processed")
 
