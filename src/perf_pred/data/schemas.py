@@ -26,7 +26,11 @@ from typing import Any, NamedTuple, TypedDict
 import numpy as np
 from numpy.typing import NDArray
 
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
+# Legacy aliases kept only until this module drops ``coverage_mask``: the
+# channel module no longer exports the old list constants.
+from perf_pred.data.channels import CANONICAL as CHANNELS
+
+TARGET_CHANNELS = CHANNELS
 
 FloatArray = NDArray[np.float64]
 """Convenience alias; all arrays in the pipeline are float64 unless noted."""

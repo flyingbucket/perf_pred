@@ -35,9 +35,10 @@ Static / signature branch::
 
 from __future__ import annotations
 
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
 from perf_pred.data.layout import DEFAULT_LAYOUT, DataLayout
 from perf_pred.data.schemas import (
+    CHANNELS,
+    TARGET_CHANNELS,
     Manifest,
     ManifestEntry,
     Pair,
