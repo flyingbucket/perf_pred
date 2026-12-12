@@ -1,8 +1,9 @@
-"""Feature extraction: static hardware vectors and program signatures.
+"""Static hardware vector extracted from machine descriptions.
 
-Inputs are schemas from ``schemas.py``; this module owns no filesystem state
-except reading ``static.toml`` through ``vector``.  ``signature`` is a thin
-wrapper over ``ProgressSeries.signature`` so both call styles remain valid.
+``static.toml`` owns caches, core counts, and memory.  ``machine.toml`` is the
+source of truth for core groups: it maps CPUs to groups and records each
+group's collected peak frequency, so a group-specific vector can override the
+machine-wide ``max_mhz``.
 """
 
 from __future__ import annotations
@@ -13,22 +14,16 @@ from pathlib import Path
 
 import numpy as np
 
-from perf_pred.data.channels import CHANNELS
-from perf_pred.data.layout import DEFAULT_LAYOUT, DataLayout
-from perf_pred.data.schemas import FloatArray, ProgressSeries, SignatureStats
+from perf_pred.data.schemas import FloatArray
 
-FEATURE_ORDER = [
+FEATURE_ORDER: tuple[str, ...] = (
     "l1d_size_kib",
-    "l1d_ways",
     "l1d_line_bytes",
     "l1i_size_kib",
-    "l1i_ways",
     "l1i_line_bytes",
     "l2_size_kib",
-    "l2_ways",
     "l2_line_bytes",
     "l3_size_kib",
-    "l3_ways",
     "l3_line_bytes",
     "physical_cores",
     "logical_cpus",
@@ -38,7 +33,7 @@ FEATURE_ORDER = [
     "min_mhz",
     "memory_total_kib",
     "numa_nodes",
-]
+)
 _LOG_FIELDS = {
     "l1d_size_kib",
     "l1i_size_kib",
@@ -54,18 +49,27 @@ _CACHE_KEY = {
 }
 
 
-def vector(static_toml: Path) -> FloatArray:
-    """static.toml -> fixed-order 20-dim numeric hardware vector.
+def vector(static_toml: Path, core_group: str | None = None) -> FloatArray:
+    """static.toml -> fixed-order 16-dim numeric hardware vector.
 
-    Sizes and memory total are log1p-transformed; other fields stay raw.
-    The file is static hardware description, so it is parsed once per process.
+    Sizes and memory total are log1p-transformed; other fields stay raw.  When
+    ``core_group`` is given, the sibling ``machine.toml`` overrides ``max_mhz``
+    with that group's collected peak.  Both files are static hardware
+    descriptions, so parsing is cached per file state.
     """
     path = Path(static_toml)
-    return _vector_cached(path, path.stat().st_mtime_ns)
+    machine = path.with_name("machine.toml")
+    machine_mtime = machine.stat().st_mtime_ns if machine.exists() else 0
+    return _vector_cached(path, path.stat().st_mtime_ns, core_group, machine_mtime)
 
 
 @lru_cache(maxsize=None)
-def _vector_cached(static_toml: Path, _mtime: int) -> FloatArray:
+def _vector_cached(
+    static_toml: Path,
+    _mtime: int,
+    core_group: str | None,
+    _machine_mtime: int,
+) -> FloatArray:
     with open(static_toml, "rb") as f:
         doc = tomllib.load(f)
     cpu = doc["cpu"]
@@ -78,7 +82,6 @@ def _vector_cached(static_toml: Path, _mtime: int) -> FloatArray:
     for prefix, key in _CACHE_KEY.items():
         c = caches[key]
         raw[f"{prefix}_size_kib"] = c["size_kib"]
-        raw[f"{prefix}_ways"] = c["ways"]
         raw[f"{prefix}_line_bytes"] = c["line_bytes"]
     for f in (
         "physical_cores",
@@ -91,6 +94,9 @@ def _vector_cached(static_toml: Path, _mtime: int) -> FloatArray:
         raw[f] = cpu[f]
     raw["memory_total_kib"] = doc["memory"]["total_kib"]
     raw["numa_nodes"] = len(doc["memory"].get("numa", []))
+    if core_group is not None:
+        machine_toml = static_toml.with_name("machine.toml")
+        raw["max_mhz"] = _group_max_mhz(machine_toml, core_group)
     vals = []
     for name in FEATURE_ORDER:
         x = float(raw[name])
@@ -98,34 +104,27 @@ def _vector_cached(static_toml: Path, _mtime: int) -> FloatArray:
     return np.asarray(vals, dtype=np.float64)
 
 
-def cond_vector(layout: DataLayout = DEFAULT_LAYOUT) -> FloatArray:
-    """(40,) concatenated static vector: source (tp) then destination (desktop)."""
-    return np.concatenate(
-        [
-            vector(layout.machine_static("magi_tp")),
-            vector(layout.machine_static("magi_desktop")),
-        ]
-    )
+def group_for_cpu(machine_toml: Path, cpu: int | None) -> str | None:
+    """Name of the core group that owns ``cpu``.
+
+    Returns ``None`` when ``cpu`` is ``None`` or no group claims it.
+    """
+    if cpu is None:
+        return None
+    with open(machine_toml, "rb") as f:
+        doc = tomllib.load(f)
+    for group in doc.get("core_groups", []):
+        if cpu in group["cpus"]:
+            return group["name"]
+    return None
 
 
-SIGNATURE_FEATURES = [f"mean_rate_{i}" for i in range(len(CHANNELS))] + [
-    f"std_rate_{i}" for i in range(len(CHANNELS))
-]
-SIGNATURE_DIM = len(SIGNATURE_FEATURES)
-
-
-def signature(ps: ProgressSeries) -> FloatArray:
-    """2C-d descriptor of one program's per-instruction execution shape."""
-    return ps.signature()
-
-
-def signature_stats(sigs: list[FloatArray]) -> SignatureStats:
-    x = np.stack(sigs)
-    return SignatureStats(x.mean(axis=0), x.std(axis=0) + 1e-8)
-
-
-def apply_signature_stats(
-    sigs: list[FloatArray], stats: SignatureStats
-) -> list[FloatArray]:
-    mean, std = stats
-    return [(s - mean) / std for s in sigs]
+def _group_max_mhz(machine_toml: Path, name: str) -> float:
+    with open(machine_toml, "rb") as f:
+        doc = tomllib.load(f)
+    groups = doc.get("core_groups", [])
+    for group in groups:
+        if group["name"] == name:
+            return float(group["max_mhz"])
+    available = ", ".join(g["name"] for g in groups)
+    raise ValueError(f"unknown core group {name!r}; available groups: {available}")
