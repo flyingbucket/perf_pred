@@ -20,18 +20,13 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from perf_pred.data.perfcount import (
-    ARCH_MACHINES,
+from perf_pred.data.machine_data import load_data as load_machines
+from perf_pred.data.machines import ARCH_MACHINES, MAGI_MACHINES
+from perf_pred.data.machines import SRC_MACHINE, DST_MACHINE
+from perf_pred.pairing import fit_cond_stats, pairs as pair_machines, paired_by_arch
+from perf_pred.training.loop import (
     COND_DIM,
-    MAGI_MACHINES,
-    cond_pair,
-    load_perfcount_pairs,
-    static_stats,
-)
-from perf_pred.data.schemas import Pair
-from perf_pred.training.machine_data import (
     baseline_scores,
-    magi_series,
     per_benchmark,
     score_pairs,
     train_stage,
@@ -43,7 +38,7 @@ from perf_pred.training.run_config import PipelineResult
 
 __all__ = ["load_data", "run", "markdown"]
 
-SRC, DST = "magi_tp", "magi_desktop"
+SRC, DST = SRC_MACHINE, DST_MACHINE
 ARMS = ("pretrain", "no_pretrain")
 METRICS = ("log1p_rmse", "shape_kl", "total_rate_logratio")
 
@@ -72,36 +67,45 @@ def _check_cond(cfg) -> None:
 def load_data(cfg) -> dict:
     """PerfCount pretraining pairs plus the fixed magi pair corpus."""
     machines = _selected(cfg)
-    stats = static_stats(tuple(machines) + MAGI_MACHINES)
+    needed = tuple(dict.fromkeys((*machines, *MAGI_MACHINES)))
+    loaded = {md.machine: md for md in load_machines(cfg, machines=needed)}
+    missing = [machine for machine in needed if machine not in loaded]
+    if missing:
+        raise SystemExit(
+            f"cannot load machine(s) {missing}; load_data dropped them because "
+            "their selected channels are missing or too few series are usable"
+        )
+
     _check_cond(cfg)
-    from perf_pred.training.machine_data import LR_SCHEDULES
+    from perf_pred.training.loop import LR_SCHEDULES
 
     if cfg.ft_lr_schedule not in LR_SCHEDULES:
         raise ValueError(
             f"ft_lr_schedule={cfg.ft_lr_schedule!r} is not one of {LR_SCHEDULES}"
         )
-    T = cfg.pc_bins
 
-    pc_pairs = load_perfcount_pairs(
-        machines, T=T, stats=stats, cache_dir=cfg.cache_dir
+    stats = fit_cond_stats([md.static for md in loaded.values()])
+    pc_role = cfg.phase_roles.get(cfg.pc_phase, "train")
+    pc_pairs = paired_by_arch(
+        loaded,
+        machines,
+        phase=cfg.pc_phase,
+        role=pc_role,
+        stats=stats,
+        freq_policy=cfg.freq_policy,
     )
-    magi = magi_series(cfg, MAGI_MACHINES, T)
-    shared = sorted(set(magi[SRC]) & set(magi[DST]))
-    pairs = [
-        Pair(
-            src=magi[SRC][b],
-            dst=magi[DST][b],
-            cond=cond_pair(SRC, DST, stats),
-            benchmark=b,
-            size=cfg.magi_size,
-        )
-        for b in shared
-    ]
+    magi_pairs = pair_machines(
+        loaded[SRC],
+        loaded[DST],
+        phases=cfg.phase_roles,
+        stats=stats,
+        freq_policy=cfg.freq_policy,
+    )
     return {
         "machines": machines,
         "stats": stats,
         "pc_pairs": pc_pairs,
-        "pairs": pairs,
+        "pairs": magi_pairs,
     }
 
 

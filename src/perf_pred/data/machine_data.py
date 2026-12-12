@@ -204,15 +204,17 @@ def load_machine(
     return md
 
 
-def load_data(cfg) -> list[MachineData]:
+def load_data(cfg, *, machines: Sequence[str] | None = None) -> list[MachineData]:
     """Load every configured machine, in config order, skipping dropped ones.
 
     ``cfg`` is duck-typed on ``perfcount_root``, ``channels``, ``machines``,
-    ``bins``, ``cache_dir`` and ``max_missing_frac``.  Loading only: no pairing,
-    no torch, and no import of ``perf_pred.training``.
+    ``bins``, ``cache_dir`` and ``max_missing_frac``.  ``machines`` overrides the
+    configured list for a protocol that needs a machine outside the run's own
+    selection.  Loading only: no pairing, no torch, and no import of
+    ``perf_pred.training``.
     """
     loaded: list[MachineData] = []
-    for machine in cfg.machines:
+    for machine in cfg.machines if machines is None else machines:
         md = load_machine(
             cfg.perfcount_root,
             machine,

@@ -20,6 +20,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from perf_pred.data.features import FEATURE_ORDER
+from perf_pred.data.machines import within_arch_pairs
 from perf_pred.data.schemas import FloatArray, MachineData, Pair, ProgressSeries
 
 STATIC_FEATURES: tuple[str, ...] = FEATURE_ORDER
@@ -92,6 +93,39 @@ def freq_pick(md: MachineData, bench: str, policy: str = "max") -> str:
     return pick(freqs, key=_freq_key)
 
 
+def series(
+    md: MachineData,
+    bench: str,
+    phase: int,
+    *,
+    freq_policy: str = "max",
+) -> ProgressSeries:
+    """One series of ``md`` at ``phase`` for ``bench``.
+
+    Missing machine data, benchmark, or phase all raise ``KeyError`` that names
+    the machine, the benchmark and the phase, so a protocol can skip a
+    benchmark it does not share without swallowing real misconfiguration.
+    """
+    freq = freq_pick(md, bench, freq_policy)
+    try:
+        return md.data[bench][freq][phase]
+    except KeyError:
+        raise KeyError(
+            f"{md.machine!r} has no phase {phase} for benchmark {bench!r} "
+            f"at {freq}"
+        ) from None
+
+
+def phase_for_role(phase_roles: Mapping[int, str], role: str) -> int:
+    """The single phase that plays ``role`` in a phase registry."""
+    found = sorted(phase for phase, name in phase_roles.items() if name == role)
+    if len(found) != 1:
+        raise ValueError(
+            f"expected exactly one phase for role {role!r}, got {found}"
+        )
+    return found[0]
+
+
 def pairs(
     md_src: MachineData,
     md_dst: MachineData,
@@ -122,6 +156,42 @@ def pairs(
                     cond=cond_pair(md_src.static, md_dst.static, stats),
                     benchmark=bench,
                     role=phases[phase],
+                )
+            )
+    return out
+
+
+def paired_by_arch(
+    mds: Mapping[str, MachineData],
+    machines: Sequence[str],
+    *,
+    phase: int,
+    role: str,
+    stats: CondStats,
+    freq_policy: str = "max",
+) -> list[Pair]:
+    """Same-architecture pairs that both machines have at ``phase``.
+
+    Both directions are produced. A benchmark missing on either side is skipped;
+    it is not an error, because architectures do not share every program.
+    """
+    out: list[Pair] = []
+    for src, dst in within_arch_pairs(machines):
+        if src not in mds or dst not in mds:
+            continue
+        for bench in sorted(set(mds[src].data) & set(mds[dst].data)):
+            try:
+                src_series = series(mds[src], bench, phase, freq_policy=freq_policy)
+                dst_series = series(mds[dst], bench, phase, freq_policy=freq_policy)
+            except KeyError:
+                continue
+            out.append(
+                Pair(
+                    src=src_series,
+                    dst=dst_series,
+                    cond=cond_pair(mds[src].static, mds[dst].static, stats),
+                    benchmark=bench,
+                    role=role,
                 )
             )
     return out

@@ -11,6 +11,8 @@ between them.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 ARCH_MACHINES: dict[str, tuple[str, ...]] = {
     "x86": (
         "x86_server",
@@ -31,3 +33,23 @@ MAGI_MACHINES: tuple[str, ...] = ("magi_tp", "magi_desktop")
 
 SRC_MACHINE = "magi_tp"
 DST_MACHINE = "magi_desktop"
+
+
+def arch_of(machine: str) -> str:
+    """Instruction-set group of a machine id; unknown ids are a hard error."""
+    for arch, members in ARCH_MACHINES.items():
+        if machine in members:
+            return arch
+    raise ValueError(
+        f"unknown machine {machine!r}; choose from {sorted(PERFCOUNT_MACHINES)}"
+    )
+
+
+def within_arch_pairs(machines: Sequence[str]) -> list[tuple[str, str]]:
+    """Ordered same-architecture pairs, both directions, no self pairs."""
+    out: list[tuple[str, str]] = []
+    for src in machines:
+        for dst in machines:
+            if src != dst and arch_of(src) == arch_of(dst):
+                out.append((src, dst))
+    return out

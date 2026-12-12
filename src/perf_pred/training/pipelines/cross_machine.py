@@ -20,20 +20,20 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from perf_pred.data.perfcount import (
-    ARCH_MACHINES,
-    COND_DIM,
-    MAGI_MACHINES,
-    cond_pair,
-    load_perfcount_pairs,
-    static_stats,
-)
+from perf_pred.data.machine_data import load_data as load_machines
+from perf_pred.data.machines import ARCH_MACHINES, MAGI_MACHINES
 from perf_pred.data.schemas import Pair
-from perf_pred.training.machine_data import (
+from perf_pred.pairing import (
+    cond_pair,
+    fit_cond_stats,
+    paired_by_arch,
+    phase_for_role,
+    series,
+)
+from perf_pred.training.loop import (
+    COND_DIM,
     baseline_scores,
-    magi_series,
     per_benchmark,
-    perfcount_program_series,
     score_pairs,
     train_stage,
     tensorize,
@@ -86,68 +86,90 @@ def _dest(cfg) -> str:
 
 
 def load_data(cfg) -> dict:
-    """PerfCount + magi pairs for the four stages."""
+    """PerfCount + magi pairs for the four stages, from ``MachineData``."""
     machines = _selected(cfg)
     magi_train = cfg.magi_train
-    magi_test = _dest(cfg)
-    T = cfg.pc_bins
-
-    stats = static_stats(tuple(machines) + MAGI_MACHINES)
-    _check_cond(cfg)
-    _check_schedule(cfg)
-
-    cache: dict = {}
-    pc_kwargs = {"series_cache": cache, "cache_dir": cfg.cache_dir}
-    pc_pairs = load_perfcount_pairs(machines, T=T, stats=stats, **pc_kwargs)
-    magi = magi_series(cfg, MAGI_MACHINES, T)
-
+    if magi_train not in MAGI_MACHINES:
+        raise ValueError(f"magi_train must be one of {MAGI_MACHINES}")
+    magi_test = next(m for m in MAGI_MACHINES if m != magi_train)
     x86 = ARCH_MACHINES["x86"]
-    wanted = tuple(dict.fromkeys(tuple(machines) + x86))
-    pc_series = perfcount_program_series(wanted, cfg.pc_phase, T, **pc_kwargs)
+    needed = tuple(dict.fromkeys((*machines, *x86, magi_train, magi_test)))
 
-    train_series = magi[magi_train]
-    test_series = magi[magi_test]
-
-    def pair(src, dst, benchmark, src_machine, dst_machine) -> Pair:
-        return Pair(
-            src=src,
-            dst=dst,
-            cond=cond_pair(src_machine, dst_machine, stats),
-            benchmark=benchmark,
-            size=cfg.magi_size,
+    loaded = {md.machine: md for md in load_machines(cfg, machines=needed)}
+    missing = [machine for machine in needed if machine not in loaded]
+    if missing:
+        raise SystemExit(
+            f"cannot load machine(s) {missing}; load_data dropped them because "
+            "their selected channels are missing or too few series are usable"
         )
 
-    ft1: list[Pair] = []
-    for machine in x86:
-        shared = sorted(set(pc_series.get(machine, {})) & set(train_series))
-        ft1 += [
-            pair(
-                pc_series[machine][b],
-                train_series[b],
-                b,
-                machine,
-                magi_train,
-            )
-            for b in shared
-        ]
+    _check_cond(cfg)
+    _check_schedule(cfg)
+    stats = fit_cond_stats([md.static for md in loaded.values()])
+    dst_phase = phase_for_role(cfg.phase_roles, cfg.magi_size)
+    test_phase = phase_for_role(cfg.phase_roles, "test")
+    pc_role = cfg.phase_roles.get(cfg.pc_phase, "train")
 
-    ft2_shared = sorted(set(test_series) & set(train_series))
-    ft2 = [
-        pair(test_series[b], train_series[b], b, magi_test, magi_train)
-        for b in ft2_shared
-    ]
+    pc_pairs = paired_by_arch(
+        loaded,
+        machines,
+        phase=cfg.pc_phase,
+        role=pc_role,
+        stats=stats,
+        freq_policy=cfg.freq_policy,
+    )
+
+    def stage(
+        sources: tuple[str, ...],
+        dst_machine: str,
+        src_phase: int,
+        dst_phase_: int,
+        role: str,
+    ) -> list[Pair]:
+        """Pairs every source machine with ``dst_machine`` at fixed phases."""
+        if dst_machine not in loaded:
+            return []
+        out: list[Pair] = []
+        for machine in sources:
+            if machine not in loaded:
+                continue
+            for bench in sorted(set(loaded[machine].data) & set(loaded[dst_machine].data)):
+                try:
+                    src = series(
+                        loaded[machine], bench, src_phase, freq_policy=cfg.freq_policy
+                    )
+                    dst = series(
+                        loaded[dst_machine],
+                        bench,
+                        dst_phase_,
+                        freq_policy=cfg.freq_policy,
+                    )
+                except KeyError:
+                    continue
+                out.append(
+                    Pair(
+                        src=src,
+                        dst=dst,
+                        cond=cond_pair(
+                            loaded[machine].static, loaded[dst_machine].static, stats
+                        ),
+                        benchmark=bench,
+                        role=role,
+                    )
+                )
+        return out
+
+    ft1 = stage(tuple(x86), magi_train, cfg.pc_phase, dst_phase, cfg.magi_size)
+    ft2 = stage((magi_test,), magi_train, dst_phase, dst_phase, cfg.magi_size)
 
     test: dict[str, list[Pair]] = {}
     for machine in machines:
-        shared = sorted(set(pc_series.get(machine, {})) & set(test_series))
-        test[machine] = [
-            pair(pc_series[machine][b], test_series[b], b, machine, magi_test)
-            for b in shared
-        ]
-    test[magi_train] = [
-        pair(train_series[b], test_series[b], b, magi_train, magi_test)
-        for b in sorted(set(train_series) & set(test_series))
-    ]
+        test[machine] = stage(
+            (machine,), magi_test, cfg.pc_phase, test_phase, "test"
+        )
+    test[magi_train] = stage(
+        (magi_train,), magi_test, dst_phase, test_phase, "test"
+    )
 
     return {
         "machines": machines,
@@ -170,13 +192,9 @@ def _group(machine: str, data: dict) -> str:
     return "zero_shot_arch"
 
 
-def _channels(pairs: list[Pair]) -> list[str]:
-    from perf_pred.data.channels import CHANNELS
-
-    if not pairs:
-        return []
-    mask = np.stack([p.src.coverage.min(axis=1) > 0 for p in pairs]).all(axis=0)
-    return [c for c, keep in zip(CHANNELS, mask) if keep]
+def _channels(cfg, pairs: list[Pair]) -> list[str]:
+    """Every pair has every selected channel; a load would have dropped it."""
+    return list(cfg.channels) if pairs else []
 
 
 def run(ctx: RunContext) -> PipelineResult:
@@ -239,7 +257,7 @@ def run(ctx: RunContext) -> PipelineResult:
         sources[machine] = {
             "group": _group(machine, data),
             "programs": len(pairs),
-            "channels": _channels(pairs),
+            "channels": _channels(cfg, pairs),
             "model": score_pairs(spec, model, pairs),
             "baselines": baseline_scores(pairs),
             "per_benchmark": per_benchmark(spec, model, pairs),
