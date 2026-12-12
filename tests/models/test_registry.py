@@ -28,7 +28,9 @@ def _cfg() -> SimpleNamespace:
 
 def test_both_models_are_registered():
     assert set(MODELS) == {"transformer", "cnn-film"}
-    assert MODELS["transformer"].allowed_pipelines == frozenset({"staged_cv"})
+    assert MODELS["transformer"].allowed_pipelines == frozenset(
+        {"staged_cv", "cross_machine", "mixed_pretrain"}
+    )
     assert MODELS["cnn-film"].allowed_pipelines == frozenset(
         {"staged_cv", "single_loop"}
     )

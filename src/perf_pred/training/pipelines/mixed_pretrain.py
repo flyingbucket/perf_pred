@@ -73,6 +73,12 @@ def load_data(cfg) -> dict:
     machines = _selected(cfg)
     stats = static_stats(tuple(machines) + MAGI_MACHINES)
     _check_cond(cfg)
+    from perf_pred.training.machine_data import LR_SCHEDULES
+
+    if cfg.ft_lr_schedule not in LR_SCHEDULES:
+        raise ValueError(
+            f"ft_lr_schedule={cfg.ft_lr_schedule!r} is not one of {LR_SCHEDULES}"
+        )
     T = cfg.pc_bins
 
     pc_pairs = load_perfcount_pairs(machines, T=T, stats=stats)
@@ -134,6 +140,7 @@ def run(ctx: RunContext) -> PipelineResult:
                 epochs=cfg.ft1_epochs,
                 lr=cfg.ft_lr,
                 tag=f"fold{fold}/F",
+                schedule=cfg.ft_lr_schedule,
             )
             row = {
                 "fold": fold,

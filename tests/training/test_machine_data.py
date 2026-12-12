@@ -129,3 +129,15 @@ def test_tensorize_accepts_any_bin_count(t):
         size="ref",
     )
     assert tuple(tensorize([pair])["x"].shape) == (1, len(CHANNELS), t)
+
+
+def test_lr_schedules_are_explicit():
+    from perf_pred.training.machine_data import _lr_at
+
+    assert _lr_at("constant", 1e-3, 0.0) == 1e-3
+    assert _lr_at("constant", 1e-3, 1.0) == 1e-3
+    assert _lr_at("cosine", 1e-3, 0.0) == pytest.approx(1e-3)
+    assert _lr_at("cosine", 1e-3, 0.5) == pytest.approx(0.5e-3)
+    assert _lr_at("cosine", 1e-3, 1.0) == pytest.approx(0.0, abs=1e-12)
+    with pytest.raises(ValueError, match="unknown lr schedule"):
+        _lr_at("step", 1e-3, 0.5)

@@ -69,6 +69,15 @@ def _check_cond(cfg) -> None:
         )
 
 
+def _check_schedule(cfg) -> None:
+    from perf_pred.training.machine_data import LR_SCHEDULES
+
+    if cfg.ft_lr_schedule not in LR_SCHEDULES:
+        raise ValueError(
+            f"ft_lr_schedule={cfg.ft_lr_schedule!r} is not one of {LR_SCHEDULES}"
+        )
+
+
 def _dest(cfg) -> str:
     if cfg.magi_train not in MAGI_MACHINES:
         raise ValueError(f"magi_train must be one of {MAGI_MACHINES}")
@@ -84,6 +93,7 @@ def load_data(cfg) -> dict:
 
     stats = static_stats(tuple(machines) + MAGI_MACHINES)
     _check_cond(cfg)
+    _check_schedule(cfg)
 
     pc_pairs = load_perfcount_pairs(machines, T=T, stats=stats)
     magi = magi_series(cfg, MAGI_MACHINES, T)
@@ -195,6 +205,7 @@ def run(ctx: RunContext) -> PipelineResult:
         lr=cfg.ft_lr,
         tag="F1",
         stem=stem1,
+        schedule=cfg.ft_lr_schedule,
     )
 
     f1_check = score_pairs(spec, model, data["ft1"])
@@ -212,6 +223,7 @@ def run(ctx: RunContext) -> PipelineResult:
         stem=stem2,
         replay=tensorize(data["ft1"]),
         replay_frac=cfg.ft2_replay,
+        schedule=cfg.ft_lr_schedule,
     )
     f2_check = score_pairs(spec, model, data["ft1"])
 

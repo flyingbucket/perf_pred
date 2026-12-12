@@ -132,6 +132,18 @@ def _merge(a: dict[str, Tensor], b: dict[str, Tensor]) -> dict[str, Tensor]:
 # fitting
 
 
+LR_SCHEDULES = ("cosine", "constant")
+
+
+def _lr_at(schedule: str, base: float, frac: float) -> float:
+    """Learning rate at ``frac`` of the stage."""
+    if schedule == "constant":
+        return base
+    if schedule == "cosine":
+        return base * 0.5 * (1.0 + float(np.cos(np.pi * frac)))
+    raise ValueError(f"unknown lr schedule {schedule!r}; choose from {LR_SCHEDULES}")
+
+
 def train_stage(
     spec: ModelSpec,
     model,
@@ -144,6 +156,7 @@ def train_stage(
     stem: StemUpdate | None = None,
     replay: dict[str, Tensor] | None = None,
     replay_frac: float = 0.0,
+    schedule: str = "cosine",
 ) -> dict:
     """Fit ``model`` on one machine-pair stage; returns a short history."""
     n = int(data["x"].shape[0])
@@ -172,8 +185,7 @@ def train_stage(
             if replay is not None and k > 0:
                 extra = rng.integers(0, replay_n, k)
                 batch = _merge(batch, _gather(replay, extra))
-            frac = step / steps
-            cur_lr = lr * 0.5 * (1.0 + float(np.cos(np.pi * frac)))
+            cur_lr = _lr_at(schedule, lr, step / steps)
             for group in opt.param_groups:
                 group["lr"] = cur_lr
             pred, _ = spec.forward(model, None, batch, "off")
@@ -195,6 +207,7 @@ def train_stage(
         "loss_first": history[0] if history else None,
         "loss_last": history[-1] if history else None,
     }
+    out["lr_schedule"] = schedule
     if stem is not None:
         out["stem_mode"] = stem.mode
         out["stem_momentum"] = stem.momentum
