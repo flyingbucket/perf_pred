@@ -55,6 +55,15 @@ def test_missing_cell_error_names_machine_event_and_available(monkeypatch):
     assert "branches:u" in message
 
 
+def test_absent_table_cell_is_a_value_error(monkeypatch):
+    monkeypatch.delitem(EVENT_COLUMNS["cycles:u"], "magi_tp")
+    with pytest.raises(ValueError) as excinfo:
+        validate("magi_tp", ["cycles:u"])
+    message = str(excinfo.value)
+    assert "magi_tp" in message
+    assert "cycles:u" in message
+
+
 def test_unknown_machine_is_rejected():
     with pytest.raises(ValueError, match="nope"):
         validate("nope", ["cycles:u"])

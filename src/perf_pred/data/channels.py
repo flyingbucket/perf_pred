@@ -129,11 +129,12 @@ def validate(machine: str, selected: Sequence[str]) -> None:
             f"available events: {list(CANONICAL)}"
         )
     for event in selected:
-        if EVENT_COLUMNS[event][machine] is None:
+        header = EVENT_COLUMNS[event].get(machine)
+        if header is None:
             available = [
                 name
                 for name in CANONICAL
-                if EVENT_COLUMNS[name][machine] is not None
+                if EVENT_COLUMNS[name].get(machine) is not None
             ]
             raise ValueError(
                 f"machine {machine!r} has no CSV column for event {event!r}; "
