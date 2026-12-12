@@ -1,5 +1,10 @@
 """Filesystem layout for the data DAG.
 
+Deprecated: use :mod:`perf_pred.data.paths` instead.  ``DataLayout.raw`` points
+at a host path that no longer exists, and the remaining consumers are removed in
+the final data-layer refactor, after which this module is deleted.  Until then
+``DataLayout`` and ``DEFAULT_LAYOUT`` stay importable.
+
 Every ``data/...`` path used by a stage lives here.  Tests and alternate hosts
 can construct a ``DataLayout`` with temporary roots instead of editing code.
 """
