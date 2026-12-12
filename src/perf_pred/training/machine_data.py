@@ -13,17 +13,18 @@ hardware vector.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import polars as pl
 import torch
 from torch import Tensor
-from torch.utils.data import DataLoader, Dataset
 
 from perf_pred.data.channels import CHANNELS
 from perf_pred.data.dataset import model_input
-from perf_pred.data.perfcount import pair_cover_mask, perfcount_series
+from perf_pred.data.perfcount import pair_cover_mask, series_bundle
 from perf_pred.data.prep import build_manifest
 from perf_pred.data.progress import progress_from_parquet
 from perf_pred.data.schemas import Pair, ProgressSeries
@@ -38,37 +39,148 @@ from perf_pred.training.stem_update import StemUpdate
 # magi loading
 
 
+_MAGI_BUNDLE_KEYS = ("programs", "fingerprint", "rates", "coverage", "i_total")
+
+
+def _magi_bundle_file(cache_dir, machine: str, size: str, T: int) -> Path:
+    return Path(cache_dir) / "magi" / f"{machine}_{size}_T{T}.npz"
+
+
+def _magi_fingerprint(path: Path, run_ids: list[str]) -> str:
+    """What the cached series depends on: the parquet and the chosen runs.
+
+    ``hash()`` is randomised per process, so the digest is a stable sha1: a
+    fingerprint that changes every run would rebuild the cache every run.
+    """
+    digest = hashlib.sha1("\n".join(run_ids).encode("utf-8")).hexdigest()
+    return f"{path.stat().st_mtime_ns}:{digest}"
+
+
+def _read_magi_bundle(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    try:
+        z = np.load(path)
+        if any(k not in z for k in _MAGI_BUNDLE_KEYS):
+            return None
+        return {
+            "programs": [str(p) for p in z["programs"]],
+            "fingerprint": [str(f) for f in z["fingerprint"]],
+            "rates": z["rates"],
+            "coverage": z["coverage"],
+            "i_total": z["i_total"],
+        }
+    except (OSError, ValueError):
+        return None
+
+
+def _write_magi_bundle(path: Path, bundle: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp.npz")
+    np.savez(
+        tmp,
+        programs=np.array(bundle["programs"]),
+        fingerprint=np.array(bundle["fingerprint"]),
+        rates=bundle["rates"],
+        coverage=bundle["coverage"],
+        i_total=np.asarray(bundle["i_total"], dtype=np.float64),
+    )
+    tmp.replace(path)
+
+
+def _magi_from_bundle(bundle: dict, i: int, machine: str) -> ProgressSeries:
+    return ProgressSeries(
+        rates=bundle["rates"][i],
+        i_total=float(bundle["i_total"][i]),
+        coverage=bundle["coverage"][i],
+        meta={"machine": machine},
+    )
+
+
 def magi_series(
     cfg, machines: tuple[str, ...], T: int
 ) -> dict[str, dict[str, ProgressSeries]]:
-    """Per-machine, per-program per-instruction series for one magi size."""
+    """Per-machine, per-program per-instruction series for one magi size.
+
+    One bundle per ``(machine, size, T)``: rebuilding a parquet costs seconds,
+    and the bundle is invalidated only when a parquet or its selected runs
+    change.
+    """
     manifest = build_manifest(
         cfg.processed,
         sizes=(cfg.magi_size,),
         bins=cfg.bins,
         min_rows_per_bin=cfg.min_rows_per_bin,
+        cache_dir=getattr(cfg, "cache_dir", None),
     )
-    out: dict[str, dict[str, ProgressSeries]] = {m: {} for m in machines}
     # Manifest keeps the historical naming: src_run_ids is magi_tp and
     # dst_run_ids is magi_desktop.
     run_keys = {"magi_tp": "dst_run_ids", "magi_desktop": "src_run_ids"}
+    wanted: dict[str, dict[str, tuple[Path, list[str]]]] = {m: {} for m in machines}
     for entry in manifest.pairs:
         if entry["dropped_reason"]:
             continue
-        bench = entry["benchmark"]
         for machine in machines:
             key = run_keys.get(machine)
             if key is None:
                 continue
-            path = cfg.processed / machine / f"{bench}_{entry['size']}.parquet"
+            path = cfg.processed / machine / f"{entry['benchmark']}_{entry['size']}.parquet"
             if not path.exists():
                 continue
-            df = pl.read_parquet(path).filter(
-                pl.col("run_id").is_in(list(entry[key].values()))
+            wanted[machine][entry["benchmark"]] = (
+                path,
+                sorted(entry[key].values()),
             )
+
+    cache_dir = getattr(cfg, "cache_dir", None)
+    out: dict[str, dict[str, ProgressSeries]] = {}
+    for machine in machines:
+        bundle = (
+            None
+            if cache_dir is None
+            else _read_magi_bundle(
+                _magi_bundle_file(cache_dir, machine, cfg.magi_size, T)
+            )
+        )
+        slots = {} if bundle is None else {
+            p: i for i, p in enumerate(bundle["programs"])
+        }
+        fingerprints = {} if bundle is None else {
+            p: f for p, f in zip(bundle["programs"], bundle["fingerprint"])
+        }
+        rows: dict[str, ProgressSeries] = {}
+        if bundle is not None:
+            rows = {
+                p: _magi_from_bundle(bundle, i, machine) for p, i in slots.items()
+            }
+        changed = [
+            bench
+            for bench, (path, ids) in wanted[machine].items()
+            if fingerprints.get(bench) != _magi_fingerprint(path, ids)
+        ]
+        for bench in changed:
+            path, ids = wanted[machine][bench]
+            df = pl.read_parquet(path).filter(pl.col("run_id").is_in(ids))
             if df.height == 0:
+                rows.pop(bench, None)
                 continue
-            out[machine][bench] = progress_from_parquet(df, CHANNELS, T)
+            rows[bench] = progress_from_parquet(df, CHANNELS, T)
+        wanted_benches = sorted(wanted[machine])
+        rows = {b: rows[b] for b in wanted_benches if b in rows}
+        if cache_dir is not None and (changed or bundle is None or slots.keys() != rows.keys()):
+            bundle = {
+                "programs": list(rows),
+                "fingerprint": [
+                    _magi_fingerprint(*wanted[machine][b]) for b in rows
+                ],
+                "rates": np.stack([rows[b].rates for b in rows]),
+                "coverage": np.stack([rows[b].coverage for b in rows]),
+                "i_total": np.array([rows[b].i_total for b in rows], dtype=np.float64),
+            }
+            _write_magi_bundle(
+                _magi_bundle_file(cache_dir, machine, cfg.magi_size, T), bundle
+            )
+        out[machine] = rows
     return out
 
 
@@ -80,20 +192,20 @@ def perfcount_program_series(
     cache_dir=None,
 ) -> dict[str, dict[str, ProgressSeries]]:
     """(machine, program) -> the PerfCount series for one phase."""
-    from perf_pred.data.perfcount import perfcount_index, program_name
+    from perf_pred.data.perfcount import program_name
 
     cache: dict = {} if series_cache is None else series_cache
     out: dict[str, dict[str, ProgressSeries]] = {}
     for machine in machines:
-        index = perfcount_index(machine)
+        slot = (machine, "bundle", T)
+        if slot not in cache:
+            cache[slot] = series_bundle(machine, T, cache_dir=cache_dir)
+        bundle = cache[slot]
         by_prog: dict[str, ProgressSeries] = {}
-        for (bench, ph), path in sorted(index.items()):
-            if ph != str(phase):
-                continue
-            slot = (machine, (bench, ph))
-            if slot not in cache:
-                cache[slot] = perfcount_series(path, T, machine, cache_dir=cache_dir)
-            by_prog[program_name(bench)] = cache[slot]
+        for key, series in sorted(bundle.items()):
+            bench, ph = key
+            if ph == str(phase):
+                by_prog[program_name(bench)] = series
         out[machine] = by_prog
     return out
 
@@ -141,43 +253,20 @@ def _merge(a: dict[str, Tensor], b: dict[str, Tensor]) -> dict[str, Tensor]:
     return {k: torch.cat([a[k], b[k]], dim=0) for k in a}
 
 
-class _BatchDataset(Dataset):
-    """Row view over precomputed tensors, so loader workers can do the slicing.
+def _batches(data: dict[str, Tensor], cfg, rng) -> list[dict[str, Tensor]]:
+    """One epoch of batches, sliced from the in-memory corpus.
 
-    The tensors stay on the CPU in the main process; a worker hands back one
-    pinned batch and the loop copies it to the accelerator.
+    The corpus is already a tensor bank, so a worker process would copy the
+    same bytes through an IPC queue and nothing else: no parsing, no decoding,
+    no augmentation.  Slicing in-process is both faster and necessary, because
+    forking after the CUDA context exists is not safe.
     """
-
-    def __init__(self, data: dict[str, Tensor]):
-        self.data = data
-
-    def __len__(self) -> int:
-        return int(self.data["x"].shape[0])
-
-    def __getitem__(self, i: int) -> dict[str, Tensor]:
-        return {k: v[i] for k, v in self.data.items()}
-
-
-def _stack(samples: list[dict[str, Tensor]]) -> dict[str, Tensor]:
-    return {k: torch.stack([s[k] for s in samples]) for k in samples[0]}
-
-
-def _loader(
-    data: dict[str, Tensor], cfg, device: torch.device, epoch: int
-) -> DataLoader:
-    generator = torch.Generator()
-    generator.manual_seed(cfg.seed + epoch)
-    workers = int(cfg.num_workers)
-    return DataLoader(
-        _BatchDataset(data),
-        batch_size=cfg.batch_size,
-        shuffle=True,
-        generator=generator,
-        collate_fn=_stack,
-        num_workers=workers,
-        pin_memory=is_cuda(device),
-        persistent_workers=workers > 0,
-    )
+    n = int(data["x"].shape[0])
+    order = rng.permutation(n)
+    return [
+        _gather(data, order[start : start + cfg.batch_size])
+        for start in range(0, n, cfg.batch_size)
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -224,7 +313,6 @@ def train_stage(
 
     params = [p for p in spec.parameters(model, None) if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=cfg.weight_decay)
-    rng = np.random.default_rng(cfg.seed)
     torch.manual_seed(cfg.seed)
     replay_n = 0 if replay is None else int(replay["x"].shape[0])
     steps = max(1, epochs * ((n + cfg.batch_size - 1) // cfg.batch_size))
@@ -233,8 +321,9 @@ def train_stage(
     step = 0
     model.train()
     for epoch in range(epochs):
+        rng = np.random.default_rng(cfg.seed + epoch)
         losses = []
-        for batch in _loader(data, cfg, device, epoch):
+        for batch in _batches(data, cfg, rng):
             batch = batch_to(batch, device)
             k = int(round(replay_frac * batch["x"].shape[0]))
             if replay is not None and k > 0:

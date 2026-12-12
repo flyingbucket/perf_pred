@@ -10,7 +10,9 @@ description = "PerfCount x86 pairs then an unseen magi destination"
 [params]
 # Tensor math runs on the accelerator; workers only move data.
 device = "cuda"
-num_workers = 4
+# The machine-pair corpora are parsed once and then live as tensors, so a
+# loader worker would only copy bytes through an IPC queue.
+num_workers = 0
 threads = 1
 pc_arch = ["x86"]
 pc_phase = 0

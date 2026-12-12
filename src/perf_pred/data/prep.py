@@ -10,6 +10,8 @@ runs failing the quality gate are dropped whole, never imputed.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 from pathlib import Path
@@ -125,12 +127,37 @@ def _select_good_runs(
     return chosen, failed
 
 
+def _manifest_cache_file(cache_dir: Path, key: dict) -> Path:
+    digest = hashlib.sha1(
+        json.dumps(key, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+    return Path(cache_dir) / "manifest" / f"{digest}.json"
+
+
+def _manifest_signature(
+    processed_dir: Path, sizes, bins, min_rows_per_bin: float
+) -> dict:
+    """Everything the manifest depends on: the files and the selection knobs."""
+    files = []
+    for f in sorted(Path(processed_dir).glob("*/*.parquet")):
+        st = f.stat()
+        files.append([str(f.relative_to(processed_dir)), st.st_mtime_ns, st.st_size])
+    return {
+        "root": str(Path(processed_dir).resolve()),
+        "sizes": None if sizes is None else sorted(sizes),
+        "bins": None if bins is None else {k: bins[k] for k in sorted(bins)},
+        "min_rows_per_bin": min_rows_per_bin,
+        "files": files,
+    }
+
+
 def build_manifest(
     processed_dir: Path,
     sizes: tuple[str, ...] | None = ("ref", "test"),
     *,
     bins: dict[str, int] | None = None,
     min_rows_per_bin: float = 2.0,
+    cache_dir: Path | None = None,
 ) -> Manifest:
     """One pair per (benchmark, size); drop pairs whose either machine has no
     quality-passing run for some event group.
@@ -140,6 +167,19 @@ def build_manifest(
     ``bins`` is given, a run must carry ``min_rows_per_bin`` rows per progress
     bin for its size.
     """
+
+    cache_file = None
+    if cache_dir is not None:
+        signature = _manifest_signature(
+            processed_dir, sizes, bins, min_rows_per_bin
+        )
+        cache_file = _manifest_cache_file(cache_dir, signature)
+        if cache_file.exists():
+            try:
+                data = json.loads(cache_file.read_text())
+                return Manifest(pairs=data["pairs"])
+            except (OSError, ValueError, KeyError):
+                cache_file = None  # rebuild below
 
     def min_rows(size: str) -> int:
         if bins is None or size not in bins:
@@ -188,4 +228,9 @@ def build_manifest(
                 "dropped_reason": reason,
             }
         )
+    if cache_file is not None:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_file.with_suffix(".tmp.json")
+        tmp.write_text(json.dumps({"pairs": pairs}))
+        tmp.replace(cache_file)
     return Manifest(pairs=pairs)

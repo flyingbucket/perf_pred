@@ -119,3 +119,36 @@ def test_manifest_drops_short_test_runs():
     assert ("527.cam4_r", "test") in kept
     for bad in ("500.perlbench_r", "502.gcc_r", "520.omnetpp_r", "628.pop2_s"):
         assert (bad, "test") in dropped
+
+
+def test_manifest_cache_avoids_reparsing(tmp_path, monkeypatch):
+    if not PROCESSED.exists():
+        import pytest
+
+        pytest.skip("processed corpus not present")
+    import perf_pred.data.prep as prep
+
+    first = build_manifest(PROCESSED, sizes=("ref",), bins={"ref": 128}, cache_dir=tmp_path)
+    calls = []
+    real = prep.pl.read_parquet
+
+    def counting(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(prep.pl, "read_parquet", counting)
+    second = build_manifest(PROCESSED, sizes=("ref",), bins={"ref": 128}, cache_dir=tmp_path)
+    assert calls == []
+    assert first.pairs == second.pairs
+
+
+def test_manifest_cache_key_tracks_the_bin_count(tmp_path):
+    if not PROCESSED.exists():
+        import pytest
+
+        pytest.skip("processed corpus not present")
+    a = build_manifest(PROCESSED, sizes=("ref",), bins={"ref": 64}, cache_dir=tmp_path)
+    b = build_manifest(PROCESSED, sizes=("ref",), bins={"ref": 128}, cache_dir=tmp_path)
+    assert [m.name for m in (tmp_path / "manifest").glob("*.json")] != []
+    assert len(list((tmp_path / "manifest").glob("*.json"))) == 2
+    assert a.pairs == b.pairs  # same pairs, different quality gate

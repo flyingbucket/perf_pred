@@ -26,7 +26,11 @@ from perf_pred.config import (
 )
 from perf_pred.models.registry import ModelSpec, get_model
 from perf_pred.training.data import load_data
-from perf_pred.training.device import configure_threads, resolve
+from perf_pred.training.device import (
+    configure_determinism,
+    configure_threads,
+    resolve,
+)
 from perf_pred.training.noise import noise_floor
 from perf_pred.training.pipelines import PipelineSpec, RunContext, get_pipeline
 from perf_pred.training.run_config import PipelineResult, Report, RunCfg
@@ -52,6 +56,7 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
 
     device = resolve(cfg.device)
     configure_threads(cfg.threads)
+    configure_determinism(cfg.deterministic)
     stamp = cfg.stamp or default_stamp()
     run_dir = run_path(cfg.run_root, cfg.model, cfg.slug, stamp)
     (run_dir / "checkpoints").mkdir(parents=True, exist_ok=True)

@@ -27,6 +27,8 @@ class RunCfg:
     # them from fighting the accelerator host threads.
     num_workers: int = 4
     threads: int = 1
+    #: Two runs of the same config must agree; GPU kernels default otherwise.
+    deterministic: bool = True
 
     # shared training knobs
     batch_size: int = 8

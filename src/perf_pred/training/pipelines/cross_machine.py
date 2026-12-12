@@ -18,6 +18,7 @@ report says so, and never claims an unseen machine.
 from __future__ import annotations
 
 import numpy as np
+import torch
 
 from perf_pred.data.perfcount import (
     ARCH_MACHINES,
@@ -181,6 +182,7 @@ def _channels(pairs: list[Pair]) -> list[str]:
 def run(ctx: RunContext) -> PipelineResult:
     cfg, spec, data = ctx.cfg, ctx.spec, ctx.data
     variant = spec.variants["scratch"]
+    torch.manual_seed(cfg.seed)  # weight init is part of the run's identity
     model = spec.build(cfg, variant).to(ctx.device)
 
     stages: dict[str, dict] = {}

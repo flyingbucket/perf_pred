@@ -8,6 +8,7 @@ wrapper over ``ProgressSeries.signature`` so both call styles remain valid.
 from __future__ import annotations
 
 import tomllib
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -57,7 +58,14 @@ def vector(static_toml: Path) -> FloatArray:
     """static.toml -> fixed-order 20-dim numeric hardware vector.
 
     Sizes and memory total are log1p-transformed; other fields stay raw.
+    The file is static hardware description, so it is parsed once per process.
     """
+    path = Path(static_toml)
+    return _vector_cached(path, path.stat().st_mtime_ns)
+
+
+@lru_cache(maxsize=None)
+def _vector_cached(static_toml: Path, _mtime: int) -> FloatArray:
     with open(static_toml, "rb") as f:
         doc = tomllib.load(f)
     cpu = doc["cpu"]

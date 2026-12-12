@@ -147,31 +147,8 @@ def _pick_column(available: set[str], candidates: tuple[str, ...]) -> str | None
     return None
 
 
-def _cache_path(cache_dir: Path, machine: str, path: Path, T: int) -> Path:
-    return Path(cache_dir) / "perfcount" / machine / f"{path.stem}_T{T}.npz"
-
-
-def perfcount_series(
-    path: Path,
-    T: int,
-    machine: str,
-    cache_dir: Path | None = None,
-) -> ProgressSeries:
-    """One wide interval-count CSV -> per-instruction ``ProgressSeries``.
-
-    The artifact CSVs are wide and the same file is requested several times
-    per run, so a parsed series can be cached as a small npz.  The cache key
-    includes ``T``: binning is part of what is being cached.
-    """
-    cached = None if cache_dir is None else _cache_path(cache_dir, machine, path, T)
-    if cached is not None and cached.exists():
-        z = np.load(cached)
-        return ProgressSeries(
-            rates=z["rates"],
-            i_total=float(z["i_total"]),
-            coverage=z["coverage"],
-            meta={"machine": machine, "perfcount": True, "source": str(path)},
-        )
+def perfcount_series(path: Path, T: int, machine: str) -> ProgressSeries:
+    """One wide interval-count CSV -> per-instruction ``ProgressSeries``."""
     schema = pl.read_csv(path, n_rows=0).columns
     available = set(schema)
     wanted = ["instructions"]
@@ -202,15 +179,137 @@ def perfcount_series(
             rates[ci, b] = float(v[lo:hi].sum()) / denom if denom > 0 else 0.0
             coverage[ci, b] = 1.0
     i_total = float(inst.sum())
-    if cached is not None:
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(cached, rates=rates, i_total=i_total, coverage=coverage)
     return ProgressSeries(
         rates=rates,
         i_total=i_total,
         coverage=coverage,
         meta={"machine": machine, "perfcount": True, "source": str(path)},
     )
+
+
+# --------------------------------------------------------------------------- #
+# parsed-series cache
+#
+# One file per (machine, T) instead of one per CSV: the corpus is ~300 files and
+# opening each of them costs more than the arithmetic inside.  The cache is a
+# pure function of the CSVs, so it is invalidated by comparing mtimes rather
+# than by trusting the file.
+
+_BUNDLE_KEYS = ("keys", "files", "mtime", "rates", "coverage", "i_total")
+
+
+def _bundle_path(cache_dir: Path, machine: str, T: int) -> Path:
+    return Path(cache_dir) / "perfcount" / f"{machine}_T{T}.npz"
+
+
+def _read_bundle(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    try:
+        z = np.load(path)
+        missing = [k for k in _BUNDLE_KEYS if k not in z]
+        if missing:
+            return None
+        return {
+            "keys": [str(k) for k in z["keys"]],
+            "files": [str(f) for f in z["files"]],
+            "mtime": z["mtime"].astype(np.float64),
+            "rates": z["rates"],
+            "coverage": z["coverage"],
+            "i_total": z["i_total"],
+        }
+    except (OSError, ValueError):
+        # A truncated or half-written bundle is a cache miss, not a failure.
+        return None
+
+
+def _write_bundle(path: Path, bundle: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp.npz")
+    np.savez(
+        tmp,
+        keys=np.array(bundle["keys"]),
+        files=np.array(bundle["files"]),
+        mtime=np.asarray(bundle["mtime"], dtype=np.float64),
+        rates=bundle["rates"],
+        coverage=bundle["coverage"],
+        i_total=np.asarray(bundle["i_total"], dtype=np.float64),
+    )
+    tmp.replace(path)
+
+
+def _series_from_bundle(bundle: dict, i: int, machine: str) -> ProgressSeries:
+    return ProgressSeries(
+        rates=bundle["rates"][i],
+        i_total=float(bundle["i_total"][i]),
+        coverage=bundle["coverage"][i],
+        meta={"machine": machine, "perfcount": True, "source": bundle["files"][i]},
+    )
+
+
+def series_bundle(
+    machine: str,
+    T: int,
+    cache_dir: Path | None = None,
+    root: Path = Path("data/PerfCount_processed"),
+) -> dict[_PC_KEY, ProgressSeries]:
+    """Every ``(benchmark, phase)`` series of one machine, parsed once.
+
+    ``cache_dir`` turns the parse into a one-time cost: the bundle is rebuilt
+    only for the files whose mtime changed, and reused verbatim otherwise.
+    """
+    index = perfcount_index(machine, root)
+    tag = lambda key: f"{key[0]}|{key[1]}"  # noqa: E731 - short local helper
+    if cache_dir is None:
+        return {key: perfcount_series(path, T, machine) for key, path in index.items()}
+
+    path = _bundle_path(cache_dir, machine, T)
+    bundle = _read_bundle(path)
+    slots: dict[str, int] = {}
+    if bundle is not None:
+        slots = {k: i for i, k in enumerate(bundle["keys"])}
+    stored = {} if bundle is None else {k: i for i, k in enumerate(bundle["keys"])}
+    mtimes = {} if bundle is None else {
+        k: float(m) for k, m in zip(bundle["keys"], bundle["mtime"])
+    }
+    files = {} if bundle is None else dict(zip(bundle["keys"], bundle["files"]))
+
+    changed = [
+        key
+        for key, file in index.items()
+        if tag(key) not in stored
+        or files.get(tag(key)) != str(file)
+        or not file.exists()
+        or float(file.stat().st_mtime) != mtimes.get(tag(key))
+    ]
+    if bundle is None or changed:
+        rows: dict[str, ProgressSeries] = {}
+        if bundle is not None:
+            for i, key in enumerate(bundle["keys"]):
+                rows[key] = _series_from_bundle(bundle, i, machine)
+        for key in changed:
+            rows[tag(key)] = perfcount_series(index[key], T, machine)
+        # Drop entries whose CSV disappeared from the index.
+        wanted = [tag(key) for key in index]
+        rows = {k: rows[k] for k in wanted if k in rows}
+        ordered = rows
+        bundle = {
+            "keys": list(ordered),
+            "files": [str(index[key]) for key in index if tag(key) in ordered],
+            "mtime": [float(index[key].stat().st_mtime) for key in index if tag(key) in ordered],
+            "rates": np.stack([ordered[k].rates for k in ordered]),
+            "coverage": np.stack([ordered[k].coverage for k in ordered]),
+            "i_total": np.array([ordered[k].i_total for k in ordered], dtype=np.float64),
+        }
+        _write_bundle(path, bundle)
+        slots = {k: i for i, k in enumerate(bundle["keys"])}
+
+    out: dict[_PC_KEY, ProgressSeries] = {}
+    for key in index:
+        i = slots.get(tag(key))
+        if i is not None:
+            out[key] = _series_from_bundle(bundle, i, machine)
+    return out
 
 
 def available_channels(path: Path) -> list[str]:
@@ -268,14 +367,15 @@ def load_perfcount_pairs(
     if max_keys is not None:
         common = common[:max_keys]
     cache: dict = {} if series_cache is None else series_cache
+    bundles: dict[str, dict] = {}
+    for machine in machines:
+        slot = (machine, "bundle", T)
+        if slot not in cache:
+            cache[slot] = series_bundle(machine, T, cache_dir=cache_dir, root=root)
+        bundles[machine] = cache[slot]
 
     def series(machine: str, key: _PC_KEY) -> ProgressSeries:
-        slot = (machine, key)
-        if slot not in cache:
-            cache[slot] = perfcount_series(
-                indexes[machine][key], T, machine, cache_dir=cache_dir
-            )
-        return cache[slot]
+        return bundles[machine][key]
 
     src_filter = src_filter or (lambda _m: True)
     dst_filter = dst_filter or (lambda _m: True)

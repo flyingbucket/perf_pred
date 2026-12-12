@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import perf_pred.data.perfcount as perfcount
 from perf_pred.data.channels import CHANNELS
 from perf_pred.data.perfcount import (
     ARCH_MACHINES,
@@ -17,6 +18,7 @@ from perf_pred.data.perfcount import (
     pair_cover_mask,
     perfcount_index,
     perfcount_series,
+    series_bundle,
     program_name,
     static_stats,
     static_vector,
@@ -125,20 +127,47 @@ def test_static_and_cond_shapes():
     assert np.all(np.isfinite(cond))
 
 
-def test_parsed_series_cache_skips_the_csv(corpus: Path, tmp_path: Path):
-    path = perfcount_index("x86_server", corpus)[("spec_500.perlbench_r", "0")]
+def test_series_bundle_hit_does_not_parse(corpus: Path, tmp_path: Path, monkeypatch):
     cache = tmp_path / "cache"
-    first = perfcount_series(path, T=8, machine="x86_server", cache_dir=cache)
-    # The CSV is gone on the second call: a hit must not touch it.
-    path.unlink()
-    second = perfcount_series(path, T=8, machine="x86_server", cache_dir=cache)
-    assert np.allclose(first.rates, second.rates)
-    assert first.i_total == pytest.approx(second.i_total)
+    first = series_bundle("x86_server", T=8, cache_dir=cache, root=corpus)
+
+    def boom(*args, **kwargs):
+        raise AssertionError("a cache hit must not parse a CSV")
+
+    monkeypatch.setattr(perfcount, "perfcount_series", boom)
+    second = series_bundle("x86_server", T=8, cache_dir=cache, root=corpus)
+    assert set(first) == set(second)
+    for key in first:
+        assert np.allclose(first[key].rates, second[key].rates)
+        assert first[key].i_total == pytest.approx(second[key].i_total)
 
 
-def test_cache_key_includes_the_bin_count(corpus: Path, tmp_path: Path):
-    path = perfcount_index("x86_server", corpus)[("spec_500.perlbench_r", "0")]
+def test_bundle_is_one_file_per_machine_and_bin_count(corpus: Path, tmp_path: Path):
     cache = tmp_path / "cache"
-    perfcount_series(path, T=8, machine="x86_server", cache_dir=cache)
-    assert (cache / "perfcount" / "x86_server" / f"{path.stem}_T8.npz").exists()
-    assert not (cache / "perfcount" / "x86_server" / f"{path.stem}_T16.npz").exists()
+    series_bundle("x86_server", T=8, cache_dir=cache, root=corpus)
+    assert (cache / "perfcount" / "x86_server_T8.npz").exists()
+    assert not (cache / "perfcount" / "x86_server_T16.npz").exists()
+    series_bundle("x86_server", T=16, cache_dir=cache, root=corpus)
+    assert (cache / "perfcount" / "x86_server_T16.npz").exists()
+
+
+def test_bundle_rebuilds_only_the_changed_file(corpus: Path, tmp_path: Path, monkeypatch):
+    import os
+
+    cache = tmp_path / "cache"
+    first = series_bundle("x86_server", T=8, cache_dir=cache, root=corpus)
+    key = ("spec_500.perlbench_r", "0")
+    path = perfcount_index("x86_server", corpus)[key]
+    os.utime(path, (1, 1))  # a different mtime than the bundle records
+
+    parsed = []
+    real = perfcount.perfcount_series
+
+    def counting(p, T, machine):
+        parsed.append(p.name)
+        return real(p, T, machine)
+
+    monkeypatch.setattr(perfcount, "perfcount_series", counting)
+    second = series_bundle("x86_server", T=8, cache_dir=cache, root=corpus)
+    assert parsed == [path.name]
+    assert set(first) == set(second)

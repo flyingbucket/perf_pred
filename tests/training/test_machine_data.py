@@ -141,3 +141,28 @@ def test_lr_schedules_are_explicit():
     assert _lr_at("cosine", 1e-3, 1.0) == pytest.approx(0.0, abs=1e-12)
     with pytest.raises(ValueError, match="unknown lr schedule"):
         _lr_at("step", 1e-3, 0.5)
+
+
+def test_magi_fingerprint_is_stable_across_processes(tmp_path):
+    """A randomised hash() would rebuild the bundle on every run."""
+    import subprocess
+    import sys
+
+    parquet = tmp_path / "x.parquet"
+    parquet.write_bytes(b"")
+    code = (
+        "from pathlib import Path\n"
+        "from perf_pred.training.machine_data import _magi_fingerprint\n"
+        f"print(_magi_fingerprint(Path({str(parquet)!r}), ['b_r01', 'a_r01']))\n"
+    )
+    outputs = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            env={**__import__("os").environ, "PYTHONHASHSEED": seed},
+            check=True,
+        ).stdout.strip()
+        for seed in ("1", "2")
+    }
+    assert len(outputs) == 1

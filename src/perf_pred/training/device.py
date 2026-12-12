@@ -70,6 +70,17 @@ def cpu_state(obj: Any) -> Any:
     return obj
 
 
+def configure_determinism(enabled: bool) -> None:
+    """Make two runs with the same seed produce the same numbers.
+
+    GPU kernels for convolution and matmul may pick a non-deterministic
+    reduction order, and a long run amplifies that into visibly different
+    metrics.  Deterministic algorithms cost a little speed on models this small
+    and make an experiment matrix comparable.
+    """
+    torch.use_deterministic_algorithms(enabled)
+
+
 def configure_threads(threads: int) -> None:
     """Pin the intra-op thread count.
 

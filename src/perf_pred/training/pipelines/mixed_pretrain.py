@@ -18,6 +18,7 @@ Without the second arm a positive delta cannot be told apart from noise.
 from __future__ import annotations
 
 import numpy as np
+import torch
 
 from perf_pred.data.perfcount import (
     ARCH_MACHINES,
@@ -123,6 +124,7 @@ def run(ctx: RunContext) -> PipelineResult:
             [p for p in data["pc_pairs"] if p.benchmark not in held]
         )
         for arm in ARMS:
+            torch.manual_seed(cfg.seed + fold)  # init is part of the fold's identity
             model = spec.build(cfg, variant).to(ctx.device)
             if arm == "pretrain":
                 train_stage(
