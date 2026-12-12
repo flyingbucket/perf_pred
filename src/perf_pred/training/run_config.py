@@ -71,6 +71,24 @@ class RunCfg:
     epochs: int = 150
     patience: int = 40
 
+    # cross-machine protocols (PerfCount pretrain, magi translation target)
+    pc_arch: tuple[str, ...] = ("x86",)
+    pc_phase: int = 0
+    pc_bins: int = 128
+    magi_train: str = "magi_desktop"
+    magi_size: str = "ref"
+    cond_dim: int = 40
+    pretrain_epochs: int = 40
+    ft1_epochs: int = 20
+    ft2_epochs: int = 10
+    ft_lr: float = 1e-4
+    ft_lr_schedule: str = "cosine"
+    stem_update_f1: str = "train"
+    stem_update_f2: str = "train"
+    stem_momentum: float = 0.99
+    ft2_replay: float = 0.3
+    holdout_benchmarks: tuple[str, ...] = ()
+
 
 @dataclass
 class Report:

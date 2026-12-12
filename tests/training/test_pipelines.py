@@ -87,12 +87,24 @@ def tiny_cnn_cfg(tmp_path: Path, **kw) -> RunCfg:
     return RunCfg(**base)
 
 
-def test_pipeline_registry_names_both_strategies():
-    assert set(PIPELINES) == {"staged_cv", "single_loop"}
+def test_pipeline_registry_names_every_strategy():
+    assert set(PIPELINES) == {
+        "staged_cv",
+        "single_loop",
+        "cross_machine",
+        "mixed_pretrain",
+    }
     assert PIPELINES["staged_cv"].data_sizes == ("ref", "train", "test")
     assert PIPELINES["staged_cv"].gate_on_bins is True
     assert PIPELINES["single_loop"].data_sizes == ("ref", "test")
     assert PIPELINES["single_loop"].gate_on_bins is False
+    # The two machine-pair protocols load their own corpus.
+    for name in ("cross_machine", "mixed_pretrain"):
+        assert PIPELINES[name].load_data is not None
+        assert PIPELINES[name].data_sizes == ()
+    assert PIPELINES["cross_machine"].protocol == "cross_machine"
+    assert PIPELINES["mixed_pretrain"].protocol == "mixed_pretrain"
+    assert PIPELINES["staged_cv"].protocol == "cross_program"
 
 
 def test_unknown_pipeline_lists_valid_names():

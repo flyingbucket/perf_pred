@@ -28,8 +28,10 @@ def metrics(pred: Pred, gt: Pred, weight: np.ndarray) -> dict:
     rmse = torch.sqrt(
         (((torch.log1p(r_hat) - torch.log1p(r)) ** 2) * w).sum() / w.sum().clamp_min(1)
     )
+    # log1p of the totals: the same scale as log1p_rmse, and bounded for the
+    # tiny-rate channels (dtlb misses are ~1e-4 per instruction).
     tot = (
-        torch.log((r_hat * w).sum(-1) + 1e-6) - torch.log((r * w).sum(-1) + 1e-6)
+        torch.log1p((r_hat * w).sum(-1)) - torch.log1p((r * w).sum(-1))
     ).abs().mean()
     _, _, shape = demo_loss(torch.log1p(r_hat), r, lam=0.0, weight=w)
     return {

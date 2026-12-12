@@ -1,0 +1,47 @@
+# Mixed pretraining: PerfCount pairs during pretraining, then cross-program
+# folds on the fixed magi_tp -> magi_desktop pair.  The no-pretrain arm runs in
+# the same execution so the delta is measurable.
+# Run: uv run python -m perf_pred.training.train --config configs/transformer/mixed_pretrain.toml
+model = "transformer"
+pipeline = "mixed_pretrain"
+slug = "mixed-pretrain"
+description = "PerfCount pretraining plus cross-program magi folds"
+
+[params]
+pc_arch = ["x86"]
+pc_phase = 0
+pc_bins = 128
+magi_size = "ref"
+cond_dim = 48
+
+folds = 4
+pretrain_epochs = 40
+ft1_epochs = 20
+ft_lr = 1e-4
+ft_lr_schedule = "cosine"
+
+batch_size = 8
+lr = 3e-4
+weight_decay = 1e-2
+lam = 0.1
+seed = 42
+tokens = 256
+patch = 4
+d_model = 48
+n_heads = 4
+n_layers = 1
+dropout = 0.05
+warmup_epochs = 2
+window = 0
+stem_channels = 32
+probe_hidden = 24
+
+processed = "data/processed"
+noise_benchmarks = []
+
+[params.bins]
+ref = 1024
+train = 1024
+test = 1024
+hybrid = 1024
+probe = 64

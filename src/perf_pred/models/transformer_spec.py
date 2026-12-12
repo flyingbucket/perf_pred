@@ -29,7 +29,7 @@ from perf_pred.training.metrics import _pred_from_series, metrics
 
 def _build(cfg: Any, variant: Variant) -> ProgressTransformer:
     return ProgressTransformer(
-        cond_dim=40,
+        cond_dim=getattr(cfg, "cond_dim", 40),
         tokens=cfg.tokens,
         patch=cfg.patch,
         d_model=cfg.d_model,
@@ -126,7 +126,7 @@ def _load(cfg: Any, variant: Variant, n_probes: int, state: dict):
 TRANSFORMER_SPEC = ModelSpec(
     name="transformer",
     default_pipeline="staged_cv",
-    allowed_pipelines=frozenset({"staged_cv"}),
+    allowed_pipelines=frozenset({"staged_cv", "cross_machine", "mixed_pretrain"}),
     variants=VARIANTS,
     baselines=BASELINES,
     trained_variants=TRAINED_VARIANTS,

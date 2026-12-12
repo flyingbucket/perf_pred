@@ -39,6 +39,13 @@ class PipelineSpec:
     markdown: Callable[[dict], str]
     data_sizes: tuple[str, ...]
     gate_on_bins: bool
+    #: Which claim the report supports.  Reports must never be compared across
+    #: protocols: cross-program says nothing about unseen machines and vice
+    #: versa.
+    protocol: str = "cross_program"
+    #: Optional loader replacing the shared magi loader.  Cross-machine
+    #: protocols read PerfCount instead and must not pay for magi hybrid data.
+    load_data: Callable[[RunCfg], dict] | None = None
 
 
 def _staged_cv_spec() -> PipelineSpec:
@@ -65,9 +72,39 @@ def _single_loop_spec() -> PipelineSpec:
     )
 
 
+def _cross_machine_spec() -> PipelineSpec:
+    from perf_pred.training.pipelines import cross_machine
+
+    return PipelineSpec(
+        name="cross_machine",
+        run=cross_machine.run,
+        markdown=cross_machine.markdown,
+        data_sizes=(),
+        gate_on_bins=False,
+        protocol="cross_machine",
+        load_data=cross_machine.load_data,
+    )
+
+
+def _mixed_pretrain_spec() -> PipelineSpec:
+    from perf_pred.training.pipelines import mixed_pretrain
+
+    return PipelineSpec(
+        name="mixed_pretrain",
+        run=mixed_pretrain.run,
+        markdown=mixed_pretrain.markdown,
+        data_sizes=(),
+        gate_on_bins=False,
+        protocol="mixed_pretrain",
+        load_data=mixed_pretrain.load_data,
+    )
+
+
 PIPELINES: dict[str, PipelineSpec] = {
     "staged_cv": _staged_cv_spec(),
     "single_loop": _single_loop_spec(),
+    "cross_machine": _cross_machine_spec(),
+    "mixed_pretrain": _mixed_pretrain_spec(),
 }
 
 

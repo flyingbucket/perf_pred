@@ -58,12 +58,15 @@ def run(cfg: RunCfg, data: dict | None = None) -> Report:
     try:
         noise = noise_floor(cfg)
         if data is None:
-            data = load_data(
-                cfg,
-                sizes=pipeline.data_sizes,
-                gate_bins=cfg.bins if pipeline.gate_on_bins else None,
-                width_bins=cfg.bins,
-            )
+            if pipeline.load_data is not None:
+                data = pipeline.load_data(cfg)
+            else:
+                data = load_data(
+                    cfg,
+                    sizes=pipeline.data_sizes,
+                    gate_bins=cfg.bins if pipeline.gate_on_bins else None,
+                    width_bins=cfg.bins,
+                )
         ctx = RunContext(
             cfg=cfg,
             spec=spec,

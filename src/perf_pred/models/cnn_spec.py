@@ -36,7 +36,7 @@ from perf_pred.training.metrics import _pred_from_series, metrics
 
 
 def _build(cfg: Any, variant: Variant) -> ProgressCNN:
-    return ProgressCNN(cond_dim=40, micro_emb=32)
+    return ProgressCNN(cond_dim=getattr(cfg, "cond_dim", 40), micro_emb=32)
 
 
 def _build_aux(cfg: Any, variant: Variant, n_probes: int):
