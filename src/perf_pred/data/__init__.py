@@ -37,31 +37,21 @@ from __future__ import annotations
 
 from perf_pred.data.layout import DEFAULT_LAYOUT, DataLayout
 from perf_pred.data.schemas import (
-    CHANNELS,
-    TARGET_CHANNELS,
+    MachineData,
     Manifest,
     ManifestEntry,
     Pair,
-    ProbeBank,
-    ProbeLibraryDoc,
-    ProbeSpec,
     ProgressSeries,
     SeriesPair,
-    SignatureStats,
 )
 
 __all__ = [
-    "CHANNELS",
-    "TARGET_CHANNELS",
     "DEFAULT_LAYOUT",
     "DataLayout",
+    "MachineData",
     "Manifest",
     "ManifestEntry",
     "Pair",
-    "ProbeBank",
-    "ProbeLibraryDoc",
-    "ProbeSpec",
     "ProgressSeries",
     "SeriesPair",
-    "SignatureStats",
 ]

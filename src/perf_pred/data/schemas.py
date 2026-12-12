@@ -21,16 +21,10 @@ module that performs it (for example ``progress.progress_from_parquet`` and
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple, TypedDict
+from typing import Any, TypedDict
 
 import numpy as np
 from numpy.typing import NDArray
-
-# Legacy aliases kept only until this module drops ``coverage_mask``: the
-# channel module no longer exports the old list constants.
-from perf_pred.data.channels import CANONICAL as CHANNELS
-
-TARGET_CHANNELS = CHANNELS
 
 FloatArray = NDArray[np.float64]
 """Convenience alias; all arrays in the pipeline are float64 unless noted."""
@@ -58,58 +52,45 @@ class Manifest:
     pairs: list[ManifestEntry] = field(default_factory=list)
 
 
-@dataclass(eq=False)
+@dataclass(frozen=True, eq=False)
 class ProgressSeries:
     """One run reparameterized onto an equal-instruction progress axis.
 
-    Shapes::
-
-        rates      (C, T)  events per retired instruction in each progress bin
-        coverage   (C, T)  fraction of bin progress actually observed
-        i_total    scalar  total per-copy instructions (progress-axis length)
-        meta       dict    adapter metadata (knobs, composition, machine, ...)
-
-    ``T`` is configurable.  npz keys are ``rates`` for 32 bins and
-    ``rates{T}`` for any other width; probe series and translation series may
-    use different widths.
+    ``rates`` is ``(C, T)`` events per retired instruction in each progress
+    bin.  ``T`` may be 1024 for spec/hybrid series or 64 for probe series.
     """
 
     rates: FloatArray
-    i_total: float
-    coverage: FloatArray
-    meta: dict[str, Any]
 
-    def signature(self) -> FloatArray:
-        """2C-d descriptor: log1p per-instruction rate mean/std over bins."""
-        x = np.log1p(self.rates)
-        return np.concatenate([x.mean(axis=1), x.std(axis=1)]).astype(np.float64)
-
-    def model_input(self) -> FloatArray:
+    def log_input(self) -> FloatArray:
         """(C, T): log1p per-instruction rates, one row per channel."""
         return np.log1p(self.rates)
 
-    def target_mask(self, coverage_threshold: float = 0.8) -> FloatArray:
-        """(6, T) 0/1 mask over TARGET_CHANNELS; low-coverage bins are 0."""
-        idx = [CHANNELS.index(c) for c in TARGET_CHANNELS]
-        return (self.coverage[idx] >= coverage_threshold).astype(np.float64)
+
+@dataclass(frozen=True, eq=False)
+class MachineData:
+    """One machine's collected data, keyed by benchmark, frequency and phase.
+
+    ``data[bench][freq][phase]`` is a spec or hybrid series; the same lookup in
+    ``probe_library`` yields probe series.  ``static`` is the machine's static
+    hardware vector.
+    """
+
+    machine: str
+    data: dict[str, dict[str, dict[int, ProgressSeries]]]
+    static: FloatArray
+    probe_library: dict[str, dict[str, dict[int, ProgressSeries]]]
 
 
-class SignatureStats(NamedTuple):
-    """Standardization statistics fitted on a set of signatures."""
-
-    mean: FloatArray
-    std: FloatArray
-
-
-@dataclass(eq=False)
+@dataclass(frozen=True, eq=False)
 class Pair:
     """A source/destination big-program pair, ready for tensorization."""
 
     src: ProgressSeries
     dst: ProgressSeries
-    cond: FloatArray  # (40,) raw concat of source and destination static vectors
+    cond: FloatArray  # (48,) raw concat of source and destination static vectors
     benchmark: str
-    size: str
+    role: str
 
 
 @dataclass(eq=False)
@@ -125,32 +106,3 @@ class SeriesPair:
     @property
     def shares(self) -> dict[str, float]:
         return self.src_meta.get("shares") or {}
-
-
-class ProbeSpec(TypedDict, total=False):
-    """One entry of the machine-level probe library."""
-
-    name: str
-    bench: str
-    function: str
-    note: str
-
-
-class ProbeLibraryDoc(TypedDict, total=False):
-    """JSON document stored at ``data/demo/probe_library.json``."""
-
-    version: int
-    probes: list[ProbeSpec]
-    functions: list[str]
-    n: int
-
-
-class ProbeBank(NamedTuple):
-    """Target-machine probe series for the model's dynamic condition.
-
-    ``values`` is ``(L, C, T_m)`` log1p per-instruction rates.  The named tuple
-    keeps the historical ``bank, missing = load_probe_bank(...)`` unpacking.
-    """
-
-    values: FloatArray
-    missing: list[str]
