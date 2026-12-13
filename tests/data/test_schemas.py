@@ -3,7 +3,14 @@
 import numpy as np
 import pytest
 
-from perf_pred.data.schemas import MachineData, Pair, ProgressSeries
+from perf_pred.data.schemas import (
+    COND_DIM,
+    STATIC_DIM,
+    MachineData,
+    Pair,
+    ProbeLibrary,
+    ProgressSeries,
+)
 
 
 def test_progress_series_is_rates_only():
@@ -17,8 +24,8 @@ def test_machine_data_three_level_lookup():
     md = MachineData(
         machine="magi_tp",
         data={"500.perlbench_r": {"4.2GHz": {0: ProgressSeries(np.zeros((2, 4)))}}},
-        static=np.zeros(16),
-        probe_library={},
+        static=np.zeros(STATIC_DIM),
+        probe_library=ProbeLibrary(),
     )
     assert md.data["500.perlbench_r"]["4.2GHz"][0].rates.shape == (2, 4)
 
@@ -33,10 +40,10 @@ def test_pair_fields_use_role_not_size():
     pair = Pair(
         src=ps,
         dst=ps,
-        cond=np.zeros(48),
+        cond=np.zeros(COND_DIM),
         benchmark="500.perlbench_r",
         role="t",
     )
     got = (pair.benchmark, pair.role, pair.cond.shape)
-    assert got == ("500.perlbench_r", "t", (48,))
+    assert got == ("500.perlbench_r", "t", (COND_DIM,))
     assert not hasattr(pair, "size")
