@@ -5,12 +5,13 @@ from __future__ import annotations
 import re
 import tomllib
 import types
-from dataclasses import fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
-from perf_pred.config.data import parse_data_cfg
+from perf_pred.config.data import DataCfg, parse_data_cfg
 from perf_pred.config.pairing import parse_pairing_cfg
+from perf_pred.pairing.spec import PairingCfg
 
 META_KEYS = ("model", "pipeline", "slug", "description")
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -64,11 +65,67 @@ def load_run_config(
     _check_name("slug", str(meta["slug"]))
     parse_data_cfg(doc.pop("data", None))
     parse_pairing_cfg(doc.pop("pairing", None))
+    doc.pop("pipelines", None)
     if set(doc) == {"params"}:
         doc = doc["params"]
     if validate:
         validate_run_meta(meta)
     return meta, doc
+
+
+@dataclass
+class LoadedConfig:
+    """Everything one run config declares, already validated."""
+
+    meta: dict[str, Any]
+    params: dict[str, Any]
+    data: DataCfg
+    pairing: PairingCfg
+    pipeline: Any
+    path: Path | None = None
+
+
+def load_experiment(path: Path | str, *, validate: bool = True) -> LoadedConfig:
+    """Parse meta, ``[params]``, ``[data]``, ``[pairing]`` and the pipeline table."""
+    path = Path(path)
+    doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    meta = {k: doc.pop(k) for k in META_KEYS if k in doc}
+    missing = [k for k in ("model", "slug") if not meta.get(k)]
+    if missing:
+        raise ValueError(f"{path}: missing required key(s) {missing}")
+    _check_name("model", str(meta["model"]))
+    _check_name("slug", str(meta["slug"]))
+    data = parse_data_cfg(doc.pop("data", None))
+    pairing = parse_pairing_cfg(doc.pop("pairing", None))
+    pipelines = doc.pop("pipelines", {})
+    params = doc.pop("params", {})
+    if doc:
+        raise ValueError(f"{path}: unknown top-level key(s) {sorted(doc)}")
+    if validate:
+        validate_run_meta(meta)
+    name = str(meta.get("pipeline") or "")
+    if not name:
+        from perf_pred.models.registry import get_model
+
+        name = get_model(str(meta["model"])).default_pipeline
+        meta["pipeline"] = name
+    if not isinstance(pipelines, dict):
+        raise ValueError(f"{path}: [pipelines] must be a table, got {pipelines!r}")
+    unknown = sorted(set(pipelines) - {name})
+    if unknown:
+        raise ValueError(
+            f"{path}: [pipelines] has table(s) {unknown} but pipeline={name!r}"
+        )
+    block = pipelines.get(name, {})
+    if not isinstance(block, dict):
+        raise ValueError(f"{path}: [pipelines.{name}] must be a table")
+    from perf_pred.training.pipelines import get_pipeline
+
+    pipeline = get_pipeline(name).parse(block)
+    return LoadedConfig(
+        meta=meta, params=params, data=data, pairing=pairing,
+        pipeline=pipeline, path=path,
+    )
 
 
 def _coerce(value: Any, hint: Any) -> Any:

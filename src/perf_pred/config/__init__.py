@@ -20,7 +20,9 @@ from perf_pred.config.data import (
 )
 from perf_pred.config.loader import (
     META_KEYS,
+    LoadedConfig,
     build_cfg,
+    load_experiment,
     load_run_config,
     validate_run_meta,
 )
@@ -29,6 +31,8 @@ from perf_pred.config.pairing import (
     load_pairing_cfg,
     parse_pairing_cfg,
 )
+from perf_pred.config.report import HISTORY_FIELDS, METRIC_FIELDS, Reporter
+from perf_pred.config.run_cfg import RunCfg
 from perf_pred.pairing.spec import PairingCfg
 from perf_pred.config.session import (
     default_stamp,
@@ -47,12 +51,18 @@ __all__ = [
     "META_KEYS",
     "PAIRING_KEYS",
     "DataCfg",
+    "HISTORY_FIELDS",
+    "LoadedConfig",
+    "METRIC_FIELDS",
     "PairingCfg",
+    "Reporter",
+    "RunCfg",
     "build_cfg",
     "default_stamp",
     "file_sha256",
     "git_state",
     "load_data_cfg",
+    "load_experiment",
     "load_pairing_cfg",
     "load_run_config",
     "main",
