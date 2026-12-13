@@ -1,39 +1,43 @@
-# End-to-end ranker + FiLM-CNN: same staged CV protocol as the transformer.
-# Run: uv run python -m perf_pred.training.train --config configs/cnn-film/end2end.toml
+# End-to-end ranker + FiLM-CNN on the two magi machines.
+# Run: .venv/bin/python -m perf_pred.training.train --config configs/cnn-film/end2end.toml
 model = "cnn-film"
 pipeline = "staged_cv"
 slug = "end2end"
-description = "staged CV ranker + FiLM-CNN over hybrid and big pairs"
+description = "staged benchmark CV for the FiLM-CNN translator plus probe ranker"
 
 [params]
-# Tensor math runs on the accelerator; workers only move data.
 device = "cuda"
-num_workers = 4
+num_workers = 0
 threads = 1
-stage_epochs = [30, 60, 90, 150]
-stage_hybrid_frac = [1.0, 0.6, 0.3, 0.0]
-folds = 4
 batch_size = 8
 lr = 3e-4
-stage2_lr = 1e-4
 weight_decay = 1e-2
 lam = 0.1
-warmup_epochs = 2
-pretrain_sizes = ["train", "test"]
-min_pairs_per_size = 6
-aux_coef = 0.1
-aux_epochs = 30
 seed = 42
-
-npz = "data/demo/micro_npz"
-processed = "data/processed"
-library = "data/demo/probe_library.json"
-noise_benchmarks = ["505.mcf_r"]
 modes = ["scratch", "uniform", "ranker"]
+warmup_epochs = 2
+aux_coef = 0.1
 
-[params.bins]
+[data]
+machines = ["magi_tp", "magi_desktop"]
+channels = ["cycles", "branches", "branch_misses",
+            "l1_dcache_loads", "l1_dcache_load_misses", "dtlb_load_misses"]
+max_missing_frac = 0.1
+
+[data.bins]
+spec = 1024
 hybrid = 1024
-train = 1024
-ref = 1024
-test = 1024
 probe = 64
+
+[pairing]
+mode = "directed"
+phase_match = "all"
+length_tol = 0.1
+pairs = [
+    { src = "magi_tp", dst = "magi_desktop" },
+    { src = "magi_desktop", dst = "magi_tp" },
+]
+
+[pipelines.staged_cv]
+folds = 4
+epochs = 150

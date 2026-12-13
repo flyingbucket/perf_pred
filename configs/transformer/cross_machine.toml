@@ -1,59 +1,53 @@
-# Cross-machine protocol: PerfCount same-architecture pretraining, then one
-# unseen magi destination.  Every stage uses the same programs; only magi_test
-# is unseen as a destination.
-# Run: uv run python -m perf_pred.training.train --config configs/transformer/cross_machine.toml
+# Cross-machine: hold out x86_server as a destination, pretrain on the reverse
+# PerfCount direction, then finetune on pairs sourced from the holdout.
+# Run: .venv/bin/python -m perf_pred.training.train --config configs/transformer/cross_machine.toml
 model = "transformer"
 pipeline = "cross_machine"
 slug = "cross-machine"
-description = "PerfCount x86 pairs then an unseen magi destination"
+description = "PerfCount x86 crossover with x86_server held out as a destination"
 
 [params]
-# Tensor math runs on the accelerator; workers only move data.
 device = "cuda"
-# The machine-pair corpora are parsed once and then live as tensors, so a
-# loader worker would only copy bytes through an IPC queue.
 num_workers = 0
 threads = 1
-pc_arch = ["x86"]
-pc_phase = 0
-pc_bins = 128
-magi_train = "magi_desktop"
-magi_size = "ref"
-# [z(src), z(dst), z(dst) - z(src)] over the 16 non-ways static features.
-cond_dim = 48
-
-pretrain_epochs = 40
-ft1_epochs = 20
-ft2_epochs = 10
-ft_lr = 1e-4
-ft_lr_schedule = "cosine"
-stem_update_f1 = "train"
-stem_update_f2 = "train"
-stem_momentum = 0.99
-ft2_replay = 0.3
-
 batch_size = 8
 lr = 3e-4
 weight_decay = 1e-2
 lam = 0.1
 seed = 42
+modes = ["scratch", "uniform", "attn"]
+warmup_epochs = 2
 tokens = 256
 patch = 4
 d_model = 48
 n_heads = 4
 n_layers = 1
 dropout = 0.05
-warmup_epochs = 2
 window = 0
 stem_channels = 32
 probe_hidden = 24
 
-processed = "data/processed"
-noise_benchmarks = []
+[data]
+machines = ["x86_server", "x86_desktop_heterogeneous_cpu0"]
+channels = ["cycles", "branches", "branch_misses",
+            "l1_dcache_loads", "l1_dcache_load_misses", "dtlb_load_misses"]
+max_missing_frac = 0.1
 
-[params.bins]
-ref = 1024
-train = 1024
-test = 1024
+[data.bins]
+spec = 1024
 hybrid = 1024
 probe = 64
+
+[pairing]
+mode = "directed"
+phase_match = "all"
+length_tol = 0.1
+pairs = [
+    { src = "x86_desktop_heterogeneous_cpu0", dst = "x86_server" },
+    { src = "x86_server", dst = "x86_desktop_heterogeneous_cpu0" },
+]
+
+[pipelines.cross_machine]
+holdout_machine = "x86_server"
+epochs = 60
+finetune_epochs = 20

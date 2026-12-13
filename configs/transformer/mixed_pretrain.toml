@@ -1,53 +1,57 @@
-# Mixed pretraining: PerfCount pairs during pretraining, then cross-program
-# folds on the fixed magi_tp -> magi_desktop pair.  The no-pretrain arm runs in
-# the same execution so the delta is measurable.
-# Run: uv run python -m perf_pred.training.train --config configs/transformer/mixed_pretrain.toml
+# Mixed pretraining: PerfCount x86 pairs pre-train, then benchmark folds on the
+# fixed magi_tp -> magi_desktop target pair.  The no-pretrain arm runs in the
+# same execution, so the delta is directly readable.
+# Run: .venv/bin/python -m perf_pred.training.train --config configs/transformer/mixed_pretrain.toml
 model = "transformer"
 pipeline = "mixed_pretrain"
 slug = "mixed-pretrain"
 description = "PerfCount pretraining plus cross-program magi folds"
 
 [params]
-# Tensor math runs on the accelerator; workers only move data.
 device = "cuda"
-# The machine-pair corpora are parsed once and then live as tensors, so a
-# loader worker would only copy bytes through an IPC queue.
 num_workers = 0
 threads = 1
-pc_arch = ["x86"]
-pc_phase = 0
-pc_bins = 128
-magi_size = "ref"
-cond_dim = 48
-
-folds = 4
-pretrain_epochs = 40
-ft1_epochs = 20
-ft_lr = 1e-4
-ft_lr_schedule = "cosine"
-
 batch_size = 8
 lr = 3e-4
 weight_decay = 1e-2
 lam = 0.1
 seed = 42
+modes = ["scratch", "uniform", "attn"]
+warmup_epochs = 2
 tokens = 256
 patch = 4
 d_model = 48
 n_heads = 4
 n_layers = 1
 dropout = 0.05
-warmup_epochs = 2
 window = 0
 stem_channels = 32
 probe_hidden = 24
 
-processed = "data/processed"
-noise_benchmarks = []
+[data]
+machines = ["x86_server", "x86_desktop_heterogeneous_cpu0", "magi_tp", "magi_desktop"]
+channels = ["cycles", "branches", "branch_misses",
+            "l1_dcache_loads", "l1_dcache_load_misses", "dtlb_load_misses"]
+max_missing_frac = 0.1
 
-[params.bins]
-ref = 1024
-train = 1024
-test = 1024
+[data.bins]
+spec = 1024
 hybrid = 1024
 probe = 64
+
+[pairing]
+mode = "directed"
+phase_match = "all"
+length_tol = 0.1
+pairs = [
+    { src = "x86_desktop_heterogeneous_cpu0", dst = "x86_server" },
+    { src = "x86_server", dst = "x86_desktop_heterogeneous_cpu0" },
+    { src = "magi_tp", dst = "magi_desktop" },
+]
+
+[pipelines.mixed_pretrain]
+target_src = "magi_tp"
+target_dst = "magi_desktop"
+folds = 4
+pretrain_epochs = 40
+finetune_epochs = 80

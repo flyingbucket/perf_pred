@@ -1,41 +1,50 @@
 # Run configs
 
-One TOML per run, hand-written for tuning. Reserved keys:
+One TOML per run, hand-written for tuning. Top-level keys:
 
 - `model`: model family, e.g. `transformer` or `cnn-film`
 - `pipeline`: training strategy for that model, e.g. `staged_cv` or `single_loop`
 - `slug`: short hypothesis label, lowercase and hyphenated
 - `description`: free text
 
-Every other key maps to a field of `RunCfg` in
-`src/perf_pred/training/run_config.py`. Unknown keys fail before training starts.
+The remaining blocks:
+
+- `[params]`: hyperparameters, mapped onto `RunCfg` in
+  `src/perf_pred/config/run_cfg.py`. Unknown keys fail before training starts.
+- `[data]`: `DataCfg`. It owns `machines`, `channels`, `bins` and
+  `max_missing_frac`; `bins` is the only source of the spec/hybrid/probe
+  widths.
+- `[pairing]`: `PairingCfg`. An inline array of `{ src, dst }` tables picks
+  machine directions.
+- `[pipelines.<name>]`: the config table of the selected pipeline. Its name
+  must match the top-level `pipeline`.
 
 Declared `(model, pipeline)` pairs:
 
 | model | pipelines |
 |---|---|
-| `transformer` | `staged_cv` |
+| `transformer` | `staged_cv`, `cross_machine`, `mixed_pretrain` |
 | `cnn-film` | `staged_cv` (default), `single_loop` |
 
-Both end-to-end configs select `staged_cv`, so their folds and metrics are
-directly comparable; only the network architecture differs.  `single_loop`
-stays registered as the CNN's original early-stop strategy.
-
-A model rejects any pipeline outside its allowed set at config load.
+A model rejects any pipeline outside its allowed set before training starts.
 
 ```bash
-# see where a config will write without running it
-uv run python -m perf_pred.config path --config configs/transformer/end2end.toml
-
 # train
-uv run python -m perf_pred.training.train --config configs/transformer/end2end.toml
+.venv/bin/python -m perf_pred.training.train --config configs/transformer/end2end.toml
+
+# one-epoch smoke run into a scratch directory
+.venv/bin/python -m perf_pred.training.train \
+    --config configs/transformer/end2end.toml --epochs 1 --run-root /tmp/smoke
 ```
 
 The run writes `experiments/<model>/<stamp>-<slug>/`:
 
-- `config.json`: resolved hyperparameters (frozen copy)
-- `run.json`: git sha, branch, dirty flag, command, config hash (auto-detected)
-- `checkpoints/`, `tb/`, `report.json`, `report.md`
+- `metrics.csv`: one row per pair per metric, with machine and frequency fields
+- `history.csv`: one row per stage per epoch, with train and validation loss
+- `checkpoints/`: one `.pt` per trained variant and fold
+- `config.json`, `run.json`: resolved hyperparameters and provenance
+
+Reports are CSV only; no Markdown or JSON metric reports are written.
 
 To freeze a code state for a group meeting, tag the commit
 (`git tag -a exp/<model>-<date>`); the run's `run.json` already records the sha.
