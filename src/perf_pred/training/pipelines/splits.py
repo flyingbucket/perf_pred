@@ -1,47 +1,51 @@
-"""Dataset splits shared by every training pipeline.
-
-Both model families use the same hybrid split and the same benchmark-level
-k-fold cross-validation over ref pairs.  Keeping the functions here makes the
-evaluation protocol identical: a benchmark is held out once per fold no matter
-which model is trained.
-"""
+"""Benchmark-level split helpers shared by the pipelines."""
 
 from __future__ import annotations
 
-import numpy as np
-
-from perf_pred.data.schemas import Pair
-
-
-def split_three(items: list, n_test: int, n_val: int, seed: int):
-    """Random train/val/test split used for the hybrid corpus."""
-    rng = np.random.default_rng(seed)
-    order = list(rng.permutation(len(items)))
-    test = [items[i] for i in order[:n_test]]
-    val = [items[i] for i in order[n_test : n_test + n_val]]
-    train = [items[i] for i in order[n_test + n_val :]]
-    return train, val, test
+import random
+from collections.abc import Iterable
 
 
-def cv_folds(pairs: list[Pair], folds: int, seed: int):
-    """Benchmark-level folds so ref/test sizes of one program never straddle."""
-    benches = sorted({p.benchmark for p in pairs})
-    if folds < 2 or folds > len(benches):
-        raise SystemExit(
-            f"folds={folds} needs 2..{len(benches)} distinct big benchmarks"
+def _names(benches: Iterable[str]) -> list[str]:
+    names = sorted(set(benches))
+    if not names:
+        raise ValueError("no benchmarks to split")
+    return names
+
+
+def folds(
+    benches: Iterable[str], k: int, seed: int = 0
+) -> list[tuple[list[str], list[str]]]:
+    """``k`` benchmark folds as ``(train, test)`` name lists."""
+    names = _names(benches)
+    if k < 1:
+        raise ValueError(f"folds must be >= 1, got {k}")
+    if k > len(names):
+        raise ValueError(
+            f"folds={k} exceeds the {len(names)} available benchmarks {names}"
         )
-    rng = np.random.default_rng(seed)
-    order = list(rng.permutation(len(benches)))
-    chunks = np.array_split(order, folds)
-    out = []
-    for chunk in chunks:
-        test_b = {benches[int(i)] for i in chunk}
-        test = [p for p in pairs if p.benchmark in test_b]
-        train = [p for p in pairs if p.benchmark not in test_b]
-        out.append((train, test))
-    return out
+    random.Random(seed).shuffle(names)
+    return [
+        ([name for j, name in enumerate(names) if j % k != i], names[i::k])
+        for i in range(k)
+    ]
 
 
-def pretrain_subset(use: list[Pair], sizes: list[str], held: set[str]) -> list[Pair]:
-    """Pairs a fold may pretrain on: right size, benchmark not held out."""
-    return [p for p in use if p.size in sizes and p.benchmark not in held]
+def split(
+    benches: Iterable[str], val_frac: float, test_frac: float, seed: int = 0
+) -> tuple[list[str], list[str], list[str]]:
+    """Benchmark-level ``(train, val, test)`` with at least one train name."""
+    names = _names(benches)
+    random.Random(seed).shuffle(names)
+    n = len(names)
+    n_test = max(1, round(n * test_frac)) if test_frac > 0 else 0
+    n_val = max(1, round(n * val_frac)) if val_frac > 0 else 0
+    if n_test + n_val >= n:
+        raise ValueError(
+            f"val_frac={val_frac} and test_frac={test_frac} leave no training "
+            f"benchmark out of {n} names"
+        )
+    test = names[:n_test]
+    val = names[n_test : n_test + n_val]
+    train = names[n_test + n_val :]
+    return train, val, test

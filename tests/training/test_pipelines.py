@@ -1,160 +1,169 @@
-"""Pipeline registry and the two training routes, both model families."""
+"""Four pipelines on synthetic machines: splits, arms and CSV output."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
+import csv
+from types import SimpleNamespace
 
 import numpy as np
-import pytest
+import torch
 
-from perf_pred.data.channels import CHANNELS
-from perf_pred.data.schemas import Pair, ProgressSeries, SeriesPair
-from perf_pred.training.pipelines import PIPELINES, get_pipeline
-from perf_pred.training.run_config import RunCfg
-from perf_pred.training.train import run as train_run
+from perf_pred.data.schemas import MachineData, ProbeLibrary, ProgressSeries
+from perf_pred.models.registry import get_model
+from perf_pred.models.static import fit_static_stats
+from perf_pred.pairing import MachinePair, PairingCfg, pair_all
+from perf_pred.training.pipelines import cross_machine, mixed_pretrain, single_loop, staged_cv
+from perf_pred.training.run import Reporter, RunCfg, RunContext, RunData
+
+C, T, TP = 6, 16, 8
+CHANNELS = tuple(f"c{i}" for i in range(C))
+BENCHES = tuple(f"b{i}" for i in range(6))
 
 
-def _series(seed: int, t: int = 32) -> ProgressSeries:
+def _series(seed: int, width: int) -> ProgressSeries:
     rng = np.random.default_rng(seed)
-    return ProgressSeries(
-        rates=rng.uniform(1, 10, (len(CHANNELS), t)),
-        i_total=1e10,
-        coverage=np.ones((len(CHANNELS), t)),
-        meta={},
+    return ProgressSeries(rates=rng.uniform(0.2, 4.0, (C, width)).astype(np.float32))
+
+
+def _machine(name: str, seed: int) -> MachineData:
+    data = {
+        bench: {"3.0GHz": {0: _series(seed + i, T)}}
+        for i, bench in enumerate(BENCHES)
+    }
+    library = {
+        f"p{i}": {"3.0GHz": {0: _series(seed + 100 + i, TP)}} for i in range(2)
+    }
+    return MachineData(
+        machine=name,
+        data=data,
+        static=np.arange(20, dtype=np.float64) + seed,
+        probe_library=ProbeLibrary(library),
     )
 
 
-def _data() -> dict:
-    hybrid = [
-        SeriesPair(
-            src=_series(i),
-            dst=_series(i + 100),
-            bench=f"hybrid_cfg{i:03d}_r",
-            src_meta={"shares": {"chase": 1.0}},
-            dst_meta={},
-        )
-        for i in range(12)
-    ]
-    big = []
-    for b in range(4):
-        base = b * 3
-        for offset, size in enumerate(("ref", "test", "train")):
-            big.append(
-                Pair(
-                    src=_series(base + offset),
-                    dst=_series(base + offset + 100),
-                    cond=np.zeros(40),
-                    benchmark=f"bench{b}",
-                    size=size,
-                )
-            )
-    return {
-        "hybrid": hybrid,
-        "big": big,
-        "probes": np.random.default_rng(0).uniform(1, 5, (4, len(CHANNELS), 32)),
-        "library": {
-            "n": 4,
-            "probes": [
-                {"name": "chase_dram", "function": "chase"},
-                {"name": "fma_256", "function": "fma"},
-                {"name": "tt_chained", "function": "tt"},
-                {"name": "tlb_4k", "function": "tlb"},
-            ],
-        },
-        "probe_missing": [],
-    }
-
-
-def tiny_cnn_cfg(tmp_path: Path, **kw) -> RunCfg:
-    base = {
-        "model": "cnn-film",
-        "pipeline": "staged_cv",
-        "slug": "tiny",
-        "stamp": "20260101T000000Z",
-        "stage_epochs": (1, 1, 1),
-        "stage_hybrid_frac": (1.0, 0.5, 0.0),
-        "folds": 2,
-        "batch_size": 4,
-        # unit tests stay on the host; the accelerator path has its own tests
-        "device": "cpu",
-        "num_workers": 0,
-        "warmup_epochs": 0,
-        "min_pairs_per_size": 1,
-        "aux_coef": 0.1,
-        "aux_epochs": 30,
-        "bins": {"hybrid": 32, "train": 32, "ref": 32, "test": 32, "probe": 32},
-        "run_root": tmp_path / "experiments",
-    }
-    base.update(kw)
-    return RunCfg(**base)
-
-
-def test_pipeline_registry_names_every_strategy():
-    assert set(PIPELINES) == {
-        "staged_cv",
-        "single_loop",
-        "cross_machine",
-        "mixed_pretrain",
-    }
-    assert PIPELINES["staged_cv"].data_sizes == ("ref", "train", "test")
-    assert PIPELINES["staged_cv"].gate_on_bins is True
-    assert PIPELINES["single_loop"].data_sizes == ("ref", "test")
-    assert PIPELINES["single_loop"].gate_on_bins is False
-    # The two machine-pair protocols load their own corpus.
-    for name in ("cross_machine", "mixed_pretrain"):
-        assert PIPELINES[name].load_data is not None
-        assert PIPELINES[name].data_sizes == ()
-    assert PIPELINES["cross_machine"].protocol == "cross_machine"
-    assert PIPELINES["mixed_pretrain"].protocol == "mixed_pretrain"
-    assert PIPELINES["staged_cv"].protocol == "cross_program"
-
-
-def test_unknown_pipeline_lists_valid_names():
-    with pytest.raises(ValueError, match="unknown pipeline.*single_loop"):
-        get_pipeline("missing")
-
-
-def test_cnn_can_still_run_single_loop(tmp_path):
-    cfg = tiny_cnn_cfg(tmp_path, pipeline="single_loop", epochs=1, patience=2)
-    rep = train_run(cfg, data=_data())
-    assert {"scratch", "uniform", "ranker"} <= set(rep.metrics)
-    d = tmp_path / "experiments" / "cnn-film" / "20260101T000000Z-tiny"
-    report = json.loads((d / "report.json").read_text())
-    assert set(report["train"]) == {"scratch", "uniform", "ranker"}
-    assert (d / "checkpoints" / "end2end_ranker.pt").exists()
-    assert (d / "report.md").exists()
-
-
-def test_cnn_run_defaults_to_its_own_trained_variants(tmp_path):
-    rep = train_run(tiny_cnn_cfg(tmp_path), data=_data())
-    assert {"identity", "affine", "scratch", "uniform", "ranker"} <= set(rep.metrics)
-    assert "attn" not in rep.metrics
-    assert "ranker_std" in rep.metrics
-
-
-def test_cnn_run_writes_ranked_report(tmp_path):
-    train_run(tiny_cnn_cfg(tmp_path), data=_data())
-    d = tmp_path / "experiments" / "cnn-film" / "20260101T000000Z-tiny"
-    report = json.loads((d / "report.json").read_text())
-    assert report["weights"]["n_probes"] == 4
-    assert "drop_top_delta" in report["drop"]["ranker"]
-    assert (d / "checkpoints" / "end2end_ranker.pt").exists()
-    assert (d / "checkpoints" / "fold0_ranker.pt").exists()
-    assert len(report["folds"]["ranker"]) == 2
-    assert (d / "report.md").exists()
-
-
-def test_noise_floor_is_computed_once_and_injected(tmp_path, monkeypatch):
-    from perf_pred.training import train as train_mod
-
-    calls = []
-    sentinel = {"log1p_rmse": 0.123}
-    monkeypatch.setattr(
-        train_mod, "noise_floor", lambda cfg: calls.append(cfg) or sentinel
+def _run_data() -> RunData:
+    machines = {"m_a": _machine("m_a", 1), "m_b": _machine("m_b", 2)}
+    pairing = PairingCfg(
+        mode="directed",
+        pairs=(MachinePair("m_a", "m_b"), MachinePair("m_b", "m_a")),
     )
-    train_run(tiny_cnn_cfg(tmp_path), data=_data())
-    d = tmp_path / "experiments" / "cnn-film" / "20260101T000000Z-tiny"
-    report = json.loads((d / "report.json").read_text())
-    assert len(calls) == 1
-    assert report["noise_floor"] == sentinel
+    return RunData(machines=machines, pairs=pair_all(machines, pairing))
+
+
+def _cfg(model: str = "transformer", modes=("scratch",)) -> RunCfg:
+    return RunCfg(
+        model=model,
+        pipeline="staged_cv",
+        device="cpu",
+        num_workers=0,
+        batch_size=2,
+        lr=1e-3,
+        weight_decay=0.0,
+        seed=0,
+        modes=modes,
+        warmup_epochs=0,
+        tokens=8,
+        patch=4,
+        d_model=8,
+        n_heads=2,
+        n_layers=1,
+        dropout=0.0,
+        stem_channels=4,
+        probe_hidden=4,
+        window=0,
+        aux_coef=0.1,
+    )
+
+
+def _context(tmp_path, model: str = "transformer", modes=("scratch",)) -> RunContext:
+    (tmp_path / "checkpoints").mkdir(exist_ok=True)
+    data = _run_data()
+    return RunContext(
+        cfg=_cfg(model, modes),
+        data_cfg=SimpleNamespace(channels=CHANNELS, bins={"probe": TP}),
+        data=data,
+        spec=get_model(model),
+        pipeline_cfg=None,
+        stats=fit_static_stats(data.machines),
+        device=torch.device("cpu"),
+        run_dir=tmp_path,
+        reporter=Reporter(tmp_path),
+    )
+
+
+def _rows(path, name: str = "metrics.csv") -> list[dict]:
+    with open(path / name, newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def test_staged_cv_writes_metric_and_history_rows(tmp_path):
+    ctx = _context(tmp_path)
+    ctx.pipeline_cfg = staged_cv.Cfg(folds=2, epochs=1)
+    staged_cv.run(ctx)
+    ctx.reporter.close()
+    rows = _rows(tmp_path)
+    assert rows and {"log1p_rmse", "log1p_rmse_per_ch", "total_rate_logratio", "shape_kl"} <= {
+        r["metric"] for r in rows
+    }
+    assert {r["split"] for r in rows} == {"test"}
+    assert _rows(tmp_path, "history.csv")
+
+
+def test_staged_cv_ranker_trains_aux_path(tmp_path):
+    ctx = _context(tmp_path, model="cnn-film", modes=("ranker",))
+    ctx.pipeline_cfg = staged_cv.Cfg(folds=2, epochs=1)
+    staged_cv.run(ctx)
+    ctx.reporter.close()
+    assert _rows(tmp_path)
+
+
+def test_single_loop_writes_test_rows(tmp_path):
+    ctx = _context(tmp_path)
+    ctx.pipeline_cfg = single_loop.Cfg(epochs=1, patience=1, val_frac=0.2, test_frac=0.2)
+    single_loop.run(ctx)
+    ctx.reporter.close()
+    rows = _rows(tmp_path)
+    assert rows and {r["split"] for r in rows} == {"test"}
+    history = _rows(tmp_path, "history.csv")
+    assert history and any(h["val_loss"] for h in history)
+
+
+def test_cross_machine_holds_out_a_destination(tmp_path):
+    ctx = _context(tmp_path)
+    ctx.pipeline_cfg = cross_machine.Cfg(
+        holdout_machine="m_b", epochs=1, finetune_epochs=1
+    )
+    cross_machine.run(ctx)
+    ctx.reporter.close()
+    rows = _rows(tmp_path)
+    assert rows
+    assert {r["dst_machine"] for r in rows} == {"m_b"}
+
+
+def test_mixed_pretrain_reports_both_arms(tmp_path):
+    ctx = _context(tmp_path)
+    ctx.pipeline_cfg = mixed_pretrain.Cfg(
+        target_src="m_a",
+        target_dst="m_b",
+        folds=2,
+        pretrain_epochs=1,
+        finetune_epochs=1,
+    )
+    mixed_pretrain.run(ctx)
+    ctx.reporter.close()
+    rows = _rows(tmp_path)
+    assert {r["arm"] for r in rows if r["mode"] == "scratch"} == {
+        "pretrain",
+        "no_pretrain",
+    }
+    assert {r["dst_machine"] for r in rows if r["arm"]} == {"m_b"}
+
+
+def test_variants_reject_unknown_or_baseline_names(tmp_path):
+    ctx = _context(tmp_path, modes=("identity",))
+    try:
+        ctx.variants()
+    except ValueError as exc:
+        assert "identity" in str(exc)
+    else:
+        raise AssertionError("baseline must not be trained as a variant")
