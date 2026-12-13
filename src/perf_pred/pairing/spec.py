@@ -6,7 +6,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from perf_pred.data.schemas import MachineData, Pair
-from perf_pred.pairing.common import CondStats
 
 
 @dataclass(frozen=True)
@@ -39,7 +38,6 @@ class PairingContext:
 
     machines: Mapping[str, MachineData]
     cfg: PairingCfg
-    stats: CondStats
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,10 @@
 
 Frequency is never a match key.  Every benchmark shared by both machines is
 expanded over all frequency combinations and all allowed phase combinations;
-the chosen frequencies travel on the ``Pair`` for the model to modulate.
+the chosen frequencies travel on the ``Pair`` as floats for model modulation.
+
+The rule emits raw data only.  Static vectors, condition encoding and probe
+banks are looked up by machine in the pipeline dataset.
 """
 
 from __future__ import annotations
@@ -10,32 +13,20 @@ from __future__ import annotations
 import warnings
 
 from perf_pred.data.schemas import MachineData, Pair
-from perf_pred.pairing.common import (
-    CondStats,
-    _freq_key,
-    cond_pair,
-    phase_combinations,
-)
-from perf_pred.pairing.spec import (
-    MachinePair,
-    PairingContext,
-    PairingSpec,
-)
+from perf_pred.pairing.common import _freq_key, freq_ghz, phase_combinations
+from perf_pred.pairing.spec import MachinePair, PairingContext, PairingSpec
 
 
 def pair_machines(
     src_md: MachineData,
     dst_md: MachineData,
     pair: MachinePair,
-    stats: CondStats,
 ) -> list[Pair]:
     """All pairs for one machine pair, sorted and deterministic.
 
     A benchmark needs both machines.  A phase combination needs both sides to
-    have that phase at the chosen frequency.  The condition vector is computed
-    once per machine pair and reused.
+    have that phase at the chosen frequency.
     """
-    cond = cond_pair(src_md.static, dst_md.static, stats)
     out: list[Pair] = []
     for bench in sorted(set(src_md.data) & set(dst_md.data)):
         src_freqs = src_md.data[bench]
@@ -51,24 +42,24 @@ def pair_machines(
                 for src_phase, dst_phase in phases:
                     out.append(
                         Pair(
-                            src=src_freqs[src_freq][src_phase],
-                            dst=dst_freqs[dst_freq][dst_phase],
-                            cond=cond,
-                            benchmark=bench,
-                            role=f"{src_phase}->{dst_phase}",
+                            src_rate=src_freqs[src_freq][src_phase].rates,
+                            dst_rate=dst_freqs[dst_freq][dst_phase].rates,
+                            src_machine=pair.src,
+                            dst_machine=pair.dst,
+                            bench_name=bench,
+                            src_freq_float=freq_ghz(src_freq),
+                            dst_freq_float=freq_ghz(dst_freq),
                             src_phase=src_phase,
                             dst_phase=dst_phase,
-                            src_freq=src_freq,
-                            dst_freq=dst_freq,
                         )
                     )
     out.sort(
         key=lambda p: (
-            p.benchmark,
+            p.bench_name,
             p.src_phase,
             p.dst_phase,
-            _freq_key(p.src_freq),
-            _freq_key(p.dst_freq),
+            p.src_freq_float,
+            p.dst_freq_float,
         )
     )
     return out
@@ -92,7 +83,6 @@ def directed_pairs(ctx: PairingContext) -> list[Pair]:
                 ctx.machines[pair.src],
                 ctx.machines[pair.dst],
                 pair,
-                ctx.stats,
             )
         )
     return out

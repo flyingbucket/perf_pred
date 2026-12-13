@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from perf_pred.data.schemas import MachineData, Pair
-from perf_pred.pairing.common import CondStats
 from perf_pred.pairing.directed import DIRECTED_SPEC
 from perf_pred.pairing.spec import PairingCfg, PairingContext, PairingSpec
 
@@ -36,7 +35,7 @@ def get_pairing(name: str) -> PairingSpec:
 
 
 def pair_all(
-    machines: Mapping[str, MachineData], cfg: PairingCfg, stats: CondStats
+    machines: Mapping[str, MachineData], cfg: PairingCfg
 ) -> list[Pair]:
     """Run the configured rule over a machine mapping."""
-    return get_pairing(cfg.mode).build(PairingContext(machines, cfg, stats))
+    return get_pairing(cfg.mode).build(PairingContext(machines, cfg))

@@ -43,44 +43,56 @@ def test_log_input_is_log1p():
     assert np.allclose(ps.log_input(), [[0.0, 1.0]])
 
 
-def test_pair_fields_use_role_not_size():
+def test_pair_carries_raw_data_and_machine_identity():
     ps = ProgressSeries(rates=np.zeros((2, 4)))
     pair = Pair(
-        src=ps,
-        dst=ps,
-        cond=np.zeros(COND_DIM),
-        benchmark="500.perlbench_r",
-        role="t",
-    )
-    got = (pair.benchmark, pair.role, pair.cond.shape)
-    assert got == ("500.perlbench_r", "t", (COND_DIM,))
-    assert not hasattr(pair, "size")
-
-
-def test_pair_rejects_a_stale_condition_width():
-    ps = ProgressSeries(rates=np.zeros((2, 4)))
-    with pytest.raises(ValueError, match="cond"):
-        Pair(
-            src=ps,
-            dst=ps,
-            cond=np.zeros(48),
-            benchmark="500.perlbench_r",
-            role="t",
-        )
-
-
-def test_pair_carries_phase_and_frequency_metadata():
-    ps = ProgressSeries(rates=np.zeros((2, 4)))
-    pair = Pair(
-        src=ps,
-        dst=ps,
-        cond=np.zeros(COND_DIM),
-        benchmark="500.perlbench_r",
-        role="0->1",
+        src_rate=ps.rates,
+        dst_rate=ps.rates,
+        src_machine="magi_tp",
+        dst_machine="magi_desktop",
+        bench_name="500.perlbench_r",
+        src_freq_float=4.2,
+        dst_freq_float=4.8,
         src_phase=0,
         dst_phase=1,
-        src_freq="4.2GHz",
-        dst_freq="4.8GHz",
     )
+    assert pair.src_rate.shape == (2, 4)
+    assert (pair.src_machine, pair.dst_machine) == ("magi_tp", "magi_desktop")
+    assert pair.bench_name == "500.perlbench_r"
+    assert (pair.src_freq_float, pair.dst_freq_float) == (4.2, 4.8)
     assert (pair.src_phase, pair.dst_phase) == (0, 1)
-    assert (pair.src_freq, pair.dst_freq) == ("4.2GHz", "4.8GHz")
+
+
+def test_pair_has_no_condition_or_series_objects():
+    ps = ProgressSeries(rates=np.zeros((2, 4)))
+    pair = Pair(
+        src_rate=ps.rates,
+        dst_rate=ps.rates,
+        src_machine="magi_tp",
+        dst_machine="magi_desktop",
+        bench_name="500.perlbench_r",
+        src_freq_float=4.2,
+        dst_freq_float=4.8,
+    )
+    for gone in ("cond", "src", "dst", "benchmark", "role"):
+        assert not hasattr(pair, gone)
+
+
+def test_pair_validates_raw_sample_fields():
+    ps = ProgressSeries(rates=np.zeros((2, 4)))
+    good = dict(
+        src_rate=ps.rates,
+        dst_rate=ps.rates,
+        src_machine="magi_tp",
+        dst_machine="magi_desktop",
+        bench_name="500.perlbench_r",
+        src_freq_float=4.2,
+        dst_freq_float=4.8,
+    )
+    assert Pair(**good).src_rate.dtype == np.float32
+    with pytest.raises(ValueError, match="src_rate"):
+        Pair(**{**good, "src_rate": np.zeros((2, 0))})
+    with pytest.raises(ValueError, match="dst_freq_float"):
+        Pair(**{**good, "dst_freq_float": -1.0})
+    with pytest.raises(ValueError, match="bench_name"):
+        Pair(**{**good, "bench_name": ""})

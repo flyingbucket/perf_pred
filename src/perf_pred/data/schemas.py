@@ -102,20 +102,32 @@ class MachineData:
 
 @dataclass(frozen=True, eq=False)
 class Pair:
-    src: ProgressSeries
-    dst: ProgressSeries
-    cond: FloatArray  # (COND_DIM,)
-    benchmark: str
-    role: str
+    """One raw src/dst sample; static/cond assembly belongs to the pipeline."""
+
+    src_rate: Rates
+    dst_rate: Rates
+    src_machine: str
+    dst_machine: str
+    bench_name: str
+    src_freq_float: float
+    dst_freq_float: float
     src_phase: int = 0
     dst_phase: int = 0
-    src_freq: str = ""
-    dst_freq: str = ""
 
     def __post_init__(self) -> None:
-        cond = np.asarray(self.cond, dtype=np.float64)
-        if cond.shape != (COND_DIM,):
-            raise ValueError(
-                f"cond must have shape ({COND_DIM},), got {cond.shape}"
-            )
-        object.__setattr__(self, "cond", cond)
+        for name in ("src_rate", "dst_rate"):
+            rates = np.asarray(getattr(self, name), dtype=np.float32)
+            if rates.ndim != 2 or rates.shape[0] < 1 or rates.shape[1] < 1:
+                raise ValueError(
+                    f"{name} must be a non-empty (C, T) array, got {rates.shape}"
+                )
+            object.__setattr__(self, name, rates)
+        for name in ("src_freq_float", "dst_freq_float"):
+            value = float(getattr(self, name))
+            if value < 0.0:
+                raise ValueError(f"{name} must be non-negative, got {value}")
+            object.__setattr__(self, name, value)
+        if not self.src_machine or not self.dst_machine:
+            raise ValueError("src_machine and dst_machine must be non-empty")
+        if not self.bench_name:
+            raise ValueError("bench_name must be non-empty")
