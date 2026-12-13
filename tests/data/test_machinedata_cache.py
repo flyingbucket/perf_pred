@@ -25,22 +25,25 @@ PROBE_T = 2
 C = len(CHANNELS)
 
 
-def _series(bins: int, value: float) -> ProgressSeries:
-    return ProgressSeries(rates=np.full((C, bins), value, dtype=np.float32))
+def _series(bins: int, value: float, instructions: float = 0.0) -> ProgressSeries:
+    return ProgressSeries(
+        rates=np.full((C, bins), value, dtype=np.float32),
+        instructions=instructions,
+    )
 
 
 def _machine_data(static: np.ndarray | None = None) -> MachineData:
     return MachineData(
         machine="magi_tp",
         data={
-            "b": {"1.0GHz": {0: _series(4, 1.0)}},
-            "a": {"4.2GHz": {1: _series(4, 2.0)}},
+            "b": {"1.0GHz": {0: _series(4, 1.0, 7.0)}},
+            "a": {"4.2GHz": {1: _series(4, 2.0, 9.0)}},
         },
         static=np.arange(20, dtype=np.float64) if static is None else static,
         probe_library=ProbeLibrary(
             series={
-                "probe_b": {"4.2GHz": {0: _series(PROBE_T, 3.0)}},
-                "probe_a": {"1.0GHz": {1: _series(PROBE_T, 4.0)}},
+                "probe_b": {"4.2GHz": {0: _series(PROBE_T, 3.0, 5.0)}},
+                "probe_a": {"1.0GHz": {1: _series(PROBE_T, 4.0, 3.0)}},
             }
         ),
     )
@@ -135,8 +138,11 @@ def test_round_trip_preserves_every_field(tmp_path):
     assert back.static.dtype == np.float64
     assert tuple(back.data) == ("a", "b")
     assert back.data["a"]["4.2GHz"][1].rates.dtype == np.float32
+    assert back.data["a"]["4.2GHz"][1].instructions == 9.0
+    assert back.data["b"]["1.0GHz"][0].instructions == 7.0
     assert np.array_equal(back.data["a"]["4.2GHz"][1].rates, md.data["a"]["4.2GHz"][1].rates)
     assert back.probe_library.names() == ("probe_a", "probe_b")
+    assert back.probe_library["probe_a"]["1.0GHz"][1].instructions == 3.0
     assert np.array_equal(
         back.probe_library["probe_b"]["4.2GHz"][0].rates,
         md.probe_library["probe_b"]["4.2GHz"][0].rates,
@@ -162,9 +168,11 @@ def test_save_writes_sidecar_next_to_npz(tmp_path):
         assert sorted(data.files) == [
             "data_bench",
             "data_freq",
+            "data_instructions",
             "data_phase",
             "data_rates",
             "probe_freq",
+            "probe_instructions",
             "probe_name",
             "probe_phase",
             "probe_rates",

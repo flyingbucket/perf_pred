@@ -59,3 +59,12 @@ max_missing_frac = 0.1
 spec = 1024
 hybrid = 1024
 probe = 64
+
+[pairing]
+mode = "directed"
+phase_match = "all"
+length_tol = 0.1
+pairs = [
+    { src = "magi_tp", dst = "magi_desktop" },
+    { src = "magi_desktop", dst = "magi_tp" },
+]

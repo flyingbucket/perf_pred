@@ -30,7 +30,7 @@ from perf_pred.data.schemas import (
     SeriesTree,
 )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 """Sidecar schema version; any other value makes ``load`` miss."""
 
 
@@ -75,11 +75,17 @@ def fingerprint(
     return digest.hexdigest()
 
 
-def _rows(tree: SeriesTree) -> list[tuple[str, str, int, np.ndarray]]:
-    """Flatten one three-level tree into sorted ``(name, freq, phase, rates)``."""
+def _rows(tree: SeriesTree) -> list[tuple[str, str, int, float, np.ndarray]]:
+    """Flatten one tree into sorted ``(name, freq, phase, instructions, rates)``."""
     return sorted(
         (
-            (name, freq, int(phase), np.asarray(series.rates))
+            (
+                name,
+                freq,
+                int(phase),
+                float(series.instructions),
+                np.asarray(series.rates),
+            )
             for name, freqs in tree.items()
             for freq, phases in freqs.items()
             for phase, series in phases.items()
@@ -89,11 +95,13 @@ def _rows(tree: SeriesTree) -> list[tuple[str, str, int, np.ndarray]]:
 
 
 def _tree(
-    rows: list[tuple[str, str, int, np.ndarray]],
+    rows: list[tuple[str, str, int, float, np.ndarray]],
 ) -> SeriesTree:
     tree: SeriesTree = {}
-    for name, freq, phase, rates in rows:
-        tree.setdefault(name, {}).setdefault(freq, {})[phase] = ProgressSeries(rates)
+    for name, freq, phase, instructions, rates in rows:
+        tree.setdefault(name, {}).setdefault(freq, {})[phase] = ProgressSeries(
+            rates, instructions
+        )
     return tree
 
 
@@ -165,11 +173,19 @@ def save(path: Path, md: MachineData, meta: Mapping) -> None:
     arrays = {
         "data_bench": np.asarray([bench for bench, *_ in rows]),
         "data_freq": np.asarray([freq for _, freq, *_ in rows]),
-        "data_phase": np.asarray([phase for *_, phase, _ in rows], dtype=np.int64),
+        "data_phase": np.asarray([phase for *_, phase, _, _ in rows], dtype=np.int64),
+        "data_instructions": np.asarray(
+            [instructions for *_, instructions, _ in rows], dtype=np.float64
+        ),
         "data_rates": stacked,
         "probe_name": np.asarray([name for name, *_ in probes]),
         "probe_freq": np.asarray([freq for _, freq, *_ in probes]),
-        "probe_phase": np.asarray([phase for *_, phase, _ in probes], dtype=np.int64),
+        "probe_phase": np.asarray(
+            [phase for *_, phase, _, _ in probes], dtype=np.int64
+        ),
+        "probe_instructions": np.asarray(
+            [instructions for *_, instructions, _ in probes], dtype=np.float64
+        ),
         "probe_rates": stacked_probes,
         "static": np.asarray(md.static, dtype=np.float64),
     }
@@ -232,23 +248,27 @@ def _flat_rows(
     name_key: str,
     freq_key: str,
     phase_key: str,
+    instructions_key: str,
     rates_key: str,
-) -> list[tuple[str, str, int, np.ndarray]] | None:
-    """Validate one flat group and return ``(name, freq, phase, rates)`` rows."""
+) -> list[tuple[str, str, int, float, np.ndarray]] | None:
+    """Validate one flat group and return ``(name, freq, phase, instructions, rates)``."""
     name = arrays[name_key]
     freq = arrays[freq_key]
     phase = arrays[phase_key]
+    instructions = arrays[instructions_key]
     rates = arrays[rates_key]
     if not (
-        name.ndim == freq.ndim == phase.ndim == 1
-        and name.shape == freq.shape == phase.shape
+        name.ndim == freq.ndim == phase.ndim == instructions.ndim == 1
+        and name.shape == freq.shape == phase.shape == instructions.shape
         and rates.ndim == 3
         and rates.shape[0] == name.shape[0]
     ):
         return None
     return [
-        (str(a), str(b), int(c), row)
-        for a, b, c, row in zip(name, freq, phase, rates, strict=True)
+        (str(a), str(b), int(c), float(d), row)
+        for a, b, c, d, row in zip(
+            name, freq, phase, instructions, rates, strict=True
+        )
     ]
 
 
@@ -274,10 +294,20 @@ def load(path: Path, expect: Mapping) -> MachineData | None:
         return None
     try:
         rows = _flat_rows(
-            arrays, "data_bench", "data_freq", "data_phase", "data_rates"
+            arrays,
+            "data_bench",
+            "data_freq",
+            "data_phase",
+            "data_instructions",
+            "data_rates",
         )
         probes = _flat_rows(
-            arrays, "probe_name", "probe_freq", "probe_phase", "probe_rates"
+            arrays,
+            "probe_name",
+            "probe_freq",
+            "probe_phase",
+            "probe_instructions",
+            "probe_rates",
         )
     except KeyError:
         return None

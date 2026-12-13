@@ -20,6 +20,14 @@ def test_progress_series_is_rates_only():
         ps.coverage
 
 
+def test_progress_series_keeps_instruction_total():
+    ps = ProgressSeries(rates=np.zeros((2, 8)), instructions=30)
+    assert ps.instructions == 30.0
+    assert ProgressSeries(rates=np.zeros((2, 8))).instructions == 0.0
+    with pytest.raises(ValueError, match="instructions"):
+        ProgressSeries(rates=np.zeros((2, 8)), instructions=-1)
+
+
 def test_machine_data_three_level_lookup():
     md = MachineData(
         machine="magi_tp",
@@ -47,3 +55,32 @@ def test_pair_fields_use_role_not_size():
     got = (pair.benchmark, pair.role, pair.cond.shape)
     assert got == ("500.perlbench_r", "t", (COND_DIM,))
     assert not hasattr(pair, "size")
+
+
+def test_pair_rejects_a_stale_condition_width():
+    ps = ProgressSeries(rates=np.zeros((2, 4)))
+    with pytest.raises(ValueError, match="cond"):
+        Pair(
+            src=ps,
+            dst=ps,
+            cond=np.zeros(48),
+            benchmark="500.perlbench_r",
+            role="t",
+        )
+
+
+def test_pair_carries_phase_and_frequency_metadata():
+    ps = ProgressSeries(rates=np.zeros((2, 4)))
+    pair = Pair(
+        src=ps,
+        dst=ps,
+        cond=np.zeros(COND_DIM),
+        benchmark="500.perlbench_r",
+        role="0->1",
+        src_phase=0,
+        dst_phase=1,
+        src_freq="4.2GHz",
+        dst_freq="4.8GHz",
+    )
+    assert (pair.src_phase, pair.dst_phase) == (0, 1)
+    assert (pair.src_freq, pair.dst_freq) == ("4.2GHz", "4.8GHz")

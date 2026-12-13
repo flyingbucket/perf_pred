@@ -20,6 +20,8 @@ type SeriesTree = dict[str, dict[str, dict[int, ProgressSeries]]]
 @dataclass(frozen=True, eq=False)
 class ProgressSeries:
     rates: Rates
+    instructions: float = 0.0
+    """Retired instructions in the whole series; 0.0 when unknown."""
 
     def __post_init__(self) -> None:
         rates = np.asarray(self.rates, dtype=np.float32)
@@ -27,7 +29,13 @@ class ProgressSeries:
             raise ValueError(
                 f"rates must be a non-empty (C, T) array, got {rates.shape}"
             )
+        instructions = float(self.instructions)
+        if instructions < 0.0:
+            raise ValueError(
+                f"instructions must be non-negative, got {instructions}"
+            )
         object.__setattr__(self, "rates", rates)
+        object.__setattr__(self, "instructions", instructions)
 
     @property
     def channels(self) -> int:
@@ -96,6 +104,18 @@ class MachineData:
 class Pair:
     src: ProgressSeries
     dst: ProgressSeries
-    cond: FloatArray  # (48,)
+    cond: FloatArray  # (COND_DIM,)
     benchmark: str
     role: str
+    src_phase: int = 0
+    dst_phase: int = 0
+    src_freq: str = ""
+    dst_freq: str = ""
+
+    def __post_init__(self) -> None:
+        cond = np.asarray(self.cond, dtype=np.float64)
+        if cond.shape != (COND_DIM,):
+            raise ValueError(
+                f"cond must have shape ({COND_DIM},), got {cond.shape}"
+            )
+        object.__setattr__(self, "cond", cond)

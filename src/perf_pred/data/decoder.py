@@ -126,4 +126,4 @@ def decode_frame(
         rates = bin_rates(counts, instructions, edges)
     except ShortSeries as exc:
         raise ShortSeries(f"{exc} (T={T})") from None
-    return ProgressSeries(rates=rates)
+    return ProgressSeries(rates=rates, instructions=float(instructions.sum()))

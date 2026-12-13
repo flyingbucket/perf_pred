@@ -182,6 +182,12 @@ def test_decode_frame_matches_decode(tmp_path):
     )
 
 
+def test_decode_records_total_instructions(tmp_path):
+    path = _csv(tmp_path, inst=[10, 10, 10, 10], cycles=[1, 2, 3, 4])
+    series = decode(path, HOST, ["cycles"], T=2)
+    assert series.instructions == 40.0
+
+
 def test_bin_edges_are_row_indices():
     instructions = np.array([10, 10, 10, 5])
     edges = bin_edges(instructions, 2)

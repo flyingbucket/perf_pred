@@ -24,6 +24,12 @@ from perf_pred.config.loader import (
     load_run_config,
     validate_run_meta,
 )
+from perf_pred.config.pairing import (
+    PAIRING_KEYS,
+    load_pairing_cfg,
+    parse_pairing_cfg,
+)
+from perf_pred.pairing.spec import PairingCfg
 from perf_pred.config.session import (
     default_stamp,
     file_sha256,
@@ -39,15 +45,19 @@ __all__ = [
     "DEFAULT_CHANNELS",
     "DATA_KEYS",
     "META_KEYS",
+    "PAIRING_KEYS",
     "DataCfg",
+    "PairingCfg",
     "build_cfg",
     "default_stamp",
     "file_sha256",
     "git_state",
     "load_data_cfg",
+    "load_pairing_cfg",
     "load_run_config",
     "main",
     "parse_data_cfg",
+    "parse_pairing_cfg",
     "run_dir",
     "validate_run_meta",
     "write_config_snapshot",

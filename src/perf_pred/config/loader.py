@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from perf_pred.config.data import parse_data_cfg
+from perf_pred.config.pairing import parse_pairing_cfg
 
 META_KEYS = ("model", "pipeline", "slug", "description")
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -62,6 +63,7 @@ def load_run_config(
     _check_name("model", str(meta["model"]))
     _check_name("slug", str(meta["slug"]))
     parse_data_cfg(doc.pop("data", None))
+    parse_pairing_cfg(doc.pop("pairing", None))
     if set(doc) == {"params"}:
         doc = doc["params"]
     if validate:
