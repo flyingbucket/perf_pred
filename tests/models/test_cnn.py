@@ -1,44 +1,67 @@
-"""ProgressCNN: residual translator works at any progress width."""
+"""FiLM-CNN: residual translator with optional probe weighting."""
 
 from __future__ import annotations
 
 import pytest
 import torch
 
-from perf_pred.data.channels import CHANNELS, TARGET_CHANNELS
 from perf_pred.models.cnn import ProgressCNN, reconstruct
 
+C = 6
 
-@pytest.mark.parametrize("t", [32, 128, 256])
-def test_output_shapes_follow_input_width(t):
-    model = ProgressCNN()
-    x = torch.randn(2, len(CHANNELS), t)
-    cond = torch.randn(2, 40)
-    dr = model(x, cond)
-    assert dr.shape == (2, len(TARGET_CHANNELS), t)
+
+def test_output_shapes_follow_input_width():
+    model = ProgressCNN(channels=C)
+    x = torch.randn(2, C, 64)
+    src, dst = torch.randn(2, 20), torch.randn(2, 20)
+    dr = model(x, src, dst)
+    assert dr.shape == (2, C, 64)
     assert torch.isfinite(dr).all()
 
 
 def test_heads_zero_initialized_at_construction():
-    model = ProgressCNN()
-    dr = model(torch.randn(2, len(CHANNELS), 128), torch.randn(2, 40))
+    model = ProgressCNN(channels=C)
+    dr = model(torch.randn(2, C, 64), torch.randn(2, 20), torch.randn(2, 20))
     assert torch.allclose(dr, torch.zeros_like(dr))
 
 
 def test_zero_init_residual_equals_source():
-    model = ProgressCNN()
-    x = torch.log1p(torch.rand(2, len(CHANNELS), 128) * 10)
-    dr = model(x, torch.randn(2, 40))
-    pr = reconstruct(x, dr)
-    idx = [CHANNELS.index(c) for c in TARGET_CHANNELS]
-    assert torch.allclose(pr, x[:, idx, :])
+    model = ProgressCNN(channels=C)
+    x = torch.log1p(torch.rand(2, C, 64) * 10)
+    dr = model(x, torch.randn(2, 20), torch.randn(2, 20))
+    assert torch.allclose(reconstruct(x, dr), x)
 
 
 def test_probe_weights_condition_the_output():
-    model = ProgressCNN()
-    x = torch.randn(2, len(CHANNELS), 128)
-    cond = torch.randn(2, 40)
-    probes = torch.rand(2, 4, len(CHANNELS), 32)
+    model = ProgressCNN(channels=C)
+    x = torch.randn(2, C, 64)
+    probes = torch.rand(2, 4, C, 8)
     w = torch.full((2, 4), 0.25)
-    dr = model(x, cond, probe_series=probes, probe_weights=w)
-    assert dr.shape == (2, len(TARGET_CHANNELS), 128)
+    dr = model(x, torch.randn(2, 20), torch.randn(2, 20), probes, w)
+    assert dr.shape == (2, C, 64)
+
+
+def test_static_vector_changes_the_prediction():
+    model = ProgressCNN(channels=C)
+    torch.nn.init.normal_(model.rate_head.weight, std=0.2)
+    x = torch.randn(2, C, 64)
+    src, dst = torch.randn(2, 20), torch.randn(2, 20)
+    a = model(x, src, dst)
+    b = model(x, src + 1.0, dst)
+    assert not torch.allclose(a, b, atol=1e-7)
+
+
+def test_empty_probe_bank_is_allowed():
+    model = ProgressCNN(channels=C)
+    x = torch.randn(1, C, 16)
+    empty = torch.zeros(1, 0, C, 8)
+    dr = model(x, torch.randn(1, 20), torch.randn(1, 20), empty, torch.zeros(1, 0))
+    assert dr.shape == (1, C, 16)
+
+
+def test_nan_input_stays_finite():
+    model = ProgressCNN(channels=C)
+    x = torch.randn(2, C, 32)
+    x[0, 0, 0] = float("nan")
+    dr = model(x, torch.randn(2, 20), torch.randn(2, 20))
+    assert torch.isfinite(dr).all()

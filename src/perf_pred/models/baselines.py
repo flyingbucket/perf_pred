@@ -21,7 +21,7 @@ class Pred:
 
 
 def identity(pair: Pair) -> Pred:
-    return Pred(rates=pair.src.rates.copy())
+    return Pred(rates=pair.src_rate.copy())
 
 
 def _fit(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
@@ -36,19 +36,19 @@ class AffineModel:
         self.coefs = coefs
 
     def predict(self, pair: Pair) -> Pred:
-        rates = np.empty((pair.src.rates.shape[0], pair.src.rates.shape[1]))
+        rates = np.empty((pair.src_rate.shape[0], pair.src_rate.shape[1]))
         for ci, (a, b) in enumerate(self.coefs):
-            x = np.log(pair.src.rates[ci] + EPS)
+            x = np.log(pair.src_rate[ci] + EPS)
             rates[ci] = np.clip(np.exp(a * x + b) - EPS, 0, None)
         return Pred(rates=rates)
 
 
 def fit_affine(train: list[Pair]) -> AffineModel:
     coefs = []
-    for ci in range(train[0].src.rates.shape[0]):
+    for ci in range(train[0].src_rate.shape[0]):
         xs, ys = [], []
         for p in train:
-            s, d = p.src.rates[ci], p.dst.rates[ci]
+            s, d = p.src_rate[ci], p.dst_rate[ci]
             pos = (s > 0) & (d > 0)  # log-affine undefined at zero; skip those bins
             xs.append(np.log(s[pos] + EPS))
             ys.append(np.log(d[pos] + EPS))

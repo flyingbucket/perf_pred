@@ -20,7 +20,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from perf_pred.data.channels import CANONICAL
+from perf_pred.models.static import STATIC_NORMED_DIM, StaticNorm
 
 
 def reconstruct(x: torch.Tensor, delta_rates: torch.Tensor):
@@ -158,7 +158,8 @@ class ProgressTransformer(nn.Module):
 
     def __init__(
         self,
-        cond_dim: int = 48,
+        channels: int,
+        static_dim: int = STATIC_NORMED_DIM,
         tokens: int = 256,
         patch: int = 4,
         d_model: int = 64,
@@ -168,10 +169,10 @@ class ProgressTransformer(nn.Module):
         stem_channels: int = 32,
         probe_hidden: int = 24,
         window: int = 31,
-        channels: int = len(CANONICAL),
     ):
         super().__init__()
         self.channels = channels
+        self.static_norm = StaticNorm()
         self.stem = nn.Sequential(
             nn.Conv1d(channels, stem_channels, 5, padding=2),
             nn.GELU(),
@@ -184,7 +185,7 @@ class ProgressTransformer(nn.Module):
             stem_channels, d_model, kernel_size=patch, stride=patch
         )
         self.pos = nn.Parameter(torch.randn(1, tokens, d_model) * 0.02)
-        self.cond_proj = nn.Linear(cond_dim, d_model)
+        self.cond_proj = nn.Linear(static_dim, d_model)
         self.probe_enc = ProbeEncoder(
             channels=channels, hidden=probe_hidden, d_model=d_model
         )
@@ -219,14 +220,16 @@ class ProgressTransformer(nn.Module):
     def forward(
         self,
         x: torch.Tensor,
-        cond: torch.Tensor,
+        src_static: torch.Tensor,
+        dst_static: torch.Tensor,
         probe_series: torch.Tensor | None = None,
         mode: str = "attn",
         probe_mask: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
         if mode not in ("off", "uniform", "attn"):
             raise ValueError(f"unknown mode: {mode}")
         x = torch.nan_to_num(x)
+        cond = self.static_norm(src_static, dst_static)
         local = self.stem(x)
         raw = x.transpose(1, 2)
         patched = local

@@ -12,21 +12,20 @@ from torch import Tensor
 
 from perf_pred.models.variants import Variant
 
+#: Predicted ``(B, C, T)`` log1p rates plus an optional attention/weight signal.
 Prediction = tuple[Tensor, Tensor | None]
-
-
-def expand_probes(probes: Tensor, b: int) -> Tensor:
-    return probes.unsqueeze(0).expand(b, -1, -1, -1)
 
 
 def pred_from_tensors(pr: Tensor, attn: Tensor | None = None) -> SimpleNamespace:
     """Absolute per-instruction rate predictions from the model's relative head."""
-    return SimpleNamespace(rates=torch.expm1(pr).clamp_min(0).detach().float().cpu().numpy())
+    return SimpleNamespace(
+        rates=torch.expm1(pr).clamp_min(0).detach().float().cpu().numpy()
+    )
 
 
 @dataclass(frozen=True)
 class ModelSpec:
-    """Hooks one model family exposes to training pipelines."""
+    """Hooks one model family exposes to the shared runner."""
 
     name: str
     default_pipeline: str
@@ -34,25 +33,13 @@ class ModelSpec:
     variants: Mapping[str, Variant]
     baselines: tuple[str, ...]
     trained_variants: tuple[str, ...]
-    build: Callable[[Any, Variant], Any]
-    build_aux: Callable[[Any, Variant, int], Any | None]
+    build: Callable[[Any, Variant, int], Any]
+    build_aux: Callable[[Any, Variant, int, int], Any | None]
+    #: ``(model, aux, batch, probe mode) -> Prediction``
     forward: Callable[..., Prediction]
+    #: ``(aux, batch, signal, probe mode) -> loss | None``
     aux_loss: Callable[..., Tensor | None]
+    #: ``(model, aux) -> parameters that skip weight decay``
     no_decay: Callable[..., list[Tensor]]
-    parameters: Callable[..., list[Tensor]]
-    drop_test: Callable[..., dict]
-    weight_report: Callable[..., dict]
-    checkpoint: Callable[..., dict]
-    load: Callable[..., tuple[Any, Any | None]]
-
-    def all_parameters(self, model, aux) -> list[Tensor]:
-        params = list(model.parameters())
-        if aux is not None:
-            params += list(aux.parameters())
-        return params
-
-    def save(self, model, aux) -> dict:
-        return {
-            "model": model.state_dict(),
-            "aux": aux.state_dict() if aux is not None else None,
-        }
+    #: ``(model, (mean, std)) -> None``; models own their static buffers.
+    attach_static: Callable[..., None]

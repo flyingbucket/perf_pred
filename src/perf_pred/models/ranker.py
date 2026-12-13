@@ -16,13 +16,11 @@ import math
 import torch
 from torch import nn
 
-from perf_pred.data.channels import CANONICAL
-
 
 class RankerEncoder(nn.Module):
     """Source series (B, C, T) -> tokens (B, T, emb)."""
 
-    def __init__(self, channels: int = len(CANONICAL), emb: int = 32):
+    def __init__(self, channels: int, emb: int = 32):
         super().__init__()
         self.c1 = nn.Conv1d(channels, emb, 7, padding=3)
         self.c2 = nn.Conv1d(emb, emb, 7, padding=6, dilation=2)
@@ -38,7 +36,7 @@ class RankerEncoder(nn.Module):
 class ProbeTokenEncoder(nn.Module):
     """Probe bank (L, C, T_m) -> one token per probe (L, emb)."""
 
-    def __init__(self, channels: int = len(CANONICAL), emb: int = 32):
+    def __init__(self, channels: int, emb: int = 32):
         super().__init__()
         self.c1 = nn.Conv1d(channels, 16, 3, padding=1)
         self.c2 = nn.Conv1d(16, 16, 3, padding=1)
@@ -62,10 +60,10 @@ class Ranker(nn.Module):
 
     def __init__(
         self,
-        n_probes: int = 16,
+        n_probes: int,
+        channels: int,
         emb: int = 32,
         temperature: float = 1.0,
-        channels: int = len(CANONICAL),
     ):
         super().__init__()
         self.src_enc = RankerEncoder(channels=channels, emb=emb)
@@ -82,14 +80,15 @@ class Ranker(nn.Module):
     def forward(
         self, x: torch.Tensor, probes: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """``x`` (B,8,T), ``probes`` (L,7,Tm) -> weights (B,L), attn (B,L,T)."""
-        if probes.shape[0] != self.n_probes:
+        """``x`` (B,C,T), ``probes`` (B,L,C,Tm) -> weights (B,L), attn (B,L,T)."""
+        b, l, c, t = probes.shape
+        if l != self.n_probes:
             raise ValueError(
-                f"probe bank has {probes.shape[0]} rows, ranker expects {self.n_probes}"
+                f"probe bank has {l} rows, ranker expects {self.n_probes}"
             )
         src = self.src_enc(x)  # (B, T, emb)
-        probe_tok = self.probe_enc(probes)  # (L, emb)
-        q = self.q(probe_tok).unsqueeze(0)  # (1, L, emb)
+        probe_tok = self.probe_enc(probes.reshape(b * l, c, t)).reshape(b, l, -1)
+        q = self.q(probe_tok)  # (B, L, emb)
         k = self.k(src)  # (B, T, emb)
         v = self.v(src)  # (B, T, emb)
         attn = torch.softmax(

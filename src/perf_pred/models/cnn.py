@@ -10,7 +10,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from perf_pred.data.channels import CANONICAL
+from perf_pred.models.static import STATIC_NORMED_DIM, StaticNorm
 
 
 class MicroEncoder(nn.Module):
@@ -36,7 +36,7 @@ class MicroEncoder(nn.Module):
 
 
 class FiLM(nn.Module):
-    def __init__(self, cond_dim: int, channels: int):
+    def __init__(self, static_dim: int, channels: int):
         super().__init__()
         self.head = nn.Linear(64, 2 * channels)
 
@@ -55,17 +55,23 @@ class ProgressCNN(nn.Module):
     Output (B, C, T) log1p rate deltas over every channel.  Use
     reconstruct() to obtain absolute predictions."""
 
-    def __init__(self, cond_dim: int = 48, micro_emb: int = 32, channels: int = len(CANONICAL)):
+    def __init__(
+        self,
+        channels: int,
+        static_dim: int = STATIC_NORMED_DIM,
+        micro_emb: int = 32,
+    ):
         super().__init__()
+        self.static_norm = StaticNorm()
         self.micro_enc = MicroEncoder(channels=channels, emb=micro_emb)
-        self.trunk = nn.Sequential(nn.Linear(cond_dim + micro_emb, 64), nn.ReLU())
+        self.trunk = nn.Sequential(nn.Linear(static_dim + micro_emb, 64), nn.ReLU())
         self.c1 = nn.Conv1d(channels, 32, 7, padding=3)
         self.c2 = nn.Conv1d(32, 32, 7, padding=6, dilation=2)
         self.c3 = nn.Conv1d(32, 32, 7, padding=12, dilation=4)
         self.f1, self.f2, self.f3 = (
-            FiLM(cond_dim, 32),
-            FiLM(cond_dim, 32),
-            FiLM(cond_dim, 32),
+            FiLM(static_dim, 32),
+            FiLM(static_dim, 32),
+            FiLM(static_dim, 32),
         )
         self.rate_head = nn.Conv1d(32, channels, 1)
         nn.init.zeros_(self.rate_head.weight)
@@ -84,10 +90,13 @@ class ProgressCNN(nn.Module):
     def forward(
         self,
         x: torch.Tensor,
-        cond: torch.Tensor,
+        src_static: torch.Tensor,
+        dst_static: torch.Tensor,
         probe_series: torch.Tensor | None = None,
         probe_weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
+        cond = self.static_norm(src_static, dst_static)
+        x = torch.nan_to_num(x)
         if probe_series is not None and probe_weights is not None:
             emb = self.embed_probes(probe_series, probe_weights)
         else:

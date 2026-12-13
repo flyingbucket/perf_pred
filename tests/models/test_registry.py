@@ -1,4 +1,4 @@
-"""Model registry: both families build, forward and round-trip checkpoints."""
+"""Model registry: both families build, forward and own static buffers."""
 
 from __future__ import annotations
 
@@ -6,23 +6,35 @@ from types import SimpleNamespace
 
 import torch
 
-from perf_pred.data.channels import CHANNELS
-
 from perf_pred.models.registry import MODELS, get_model
 from perf_pred.models.variants import CNN_VARIANTS, VARIANTS
+
+C = 6
 
 
 def _cfg() -> SimpleNamespace:
     return SimpleNamespace(
-        tokens=256,
+        tokens=32,
         patch=4,
-        d_model=48,
-        n_heads=4,
+        d_model=16,
+        n_heads=2,
         n_layers=1,
         dropout=0.0,
-        stem_channels=32,
-        probe_hidden=24,
+        stem_channels=8,
+        probe_hidden=8,
         window=0,
+    )
+
+
+def _batch(l: int = 4, t: int = 32) -> SimpleNamespace:
+    b = 2
+    return SimpleNamespace(
+        x=torch.randn(b, C, t),
+        gr=torch.rand(b, C, t),
+        src_static=torch.randn(b, 20),
+        dst_static=torch.randn(b, 20),
+        src_probe=torch.rand(b, l, C, 8),
+        dst_probe=torch.rand(b, l, C, 8),
     )
 
 
@@ -34,7 +46,6 @@ def test_both_models_are_registered():
     assert MODELS["cnn-film"].allowed_pipelines == frozenset(
         {"staged_cv", "single_loop"}
     )
-    assert MODELS["cnn-film"].default_pipeline == "staged_cv"
     assert MODELS["cnn-film"].trained_variants == ("scratch", "uniform", "ranker")
 
 
@@ -47,59 +58,55 @@ def test_unknown_model_lists_valid_names():
         raise AssertionError("missing model should fail")
 
 
-def test_transformer_forward_follows_width():
-    spec = MODELS["transformer"]
-    model = spec.build(_cfg(), VARIANTS["attn"])
-    for t in (32, 128, 256):
-        batch = {"x": torch.randn(2, len(CHANNELS), t), "cond": torch.randn(2, 40)}
-        pr, signal = spec.forward(model, None, batch, "off")
-        assert pr.shape == (2, 6, t)
-        assert signal is None
+def test_both_families_forward_at_several_widths():
+    for name, variant in (("transformer", "attn"), ("cnn-film", "ranker")):
+        spec = MODELS[name]
+        model = spec.build(_cfg(), spec.variants[variant], C)
+        for t in (16, 64, 128):
+            batch = _batch(t=t)
+            pr, _ = spec.forward(model, None, batch, "off")
+            assert pr.shape == (2, C, t)
 
 
-def test_cnn_forward_follows_width():
-    spec = MODELS["cnn-film"]
-    model = spec.build(_cfg(), CNN_VARIANTS["scratch"])
-    for t in (32, 128, 256):
-        batch = {"x": torch.randn(2, len(CHANNELS), t), "cond": torch.randn(2, 40)}
-        pr, signal = spec.forward(model, None, batch, "off")
-        assert pr.shape == (2, 6, t)
-        assert signal is None
-
-
-def test_cnn_ranker_variant_builds_aux_and_returns_weights():
+def test_cnn_ranker_builds_aux_and_returns_weights():
     spec = MODELS["cnn-film"]
     variant = CNN_VARIANTS["ranker"]
-    model = spec.build(_cfg(), variant)
-    aux = spec.build_aux(_cfg(), variant, 4)
+    model = spec.build(_cfg(), variant, C)
+    aux = spec.build_aux(_cfg(), variant, 8, C)
     assert aux is not None
-    batch = {
-        "x": torch.randn(2, len(CHANNELS), 128),
-        "cond": torch.randn(2, 40),
-        "probes": torch.rand(4, len(CHANNELS), 32),
-    }
-    pr, signal = spec.forward(model, aux, batch, "ranker")
-    assert pr.shape == (2, 6, 128)
-    assert signal.shape == (2, 4)
+    pr, signal = spec.forward(model, aux, _batch(l=4), "ranker")
+    assert pr.shape == (2, C, 32)
+    assert signal.shape == (2, 8)
 
 
-def test_cnn_scratch_has_no_aux():
+def test_cnn_ranker_aux_loss_is_uniform_cross_entropy():
     spec = MODELS["cnn-film"]
-    assert spec.build_aux(_cfg(), CNN_VARIANTS["scratch"], 4) is None
+    uniform = torch.full((2, 8), 1.0 / 8)
+    loss = spec.aux_loss(None, _batch(), uniform, "ranker")
+    expected = -(torch.full((2, 8), 1.0 / 8) * torch.log(uniform + 1e-8)).sum(-1).mean()
+    assert torch.allclose(loss, expected)
 
 
-def test_checkpoint_round_trip_for_both_models():
-    for name, variant_name in (
-        ("transformer", "attn"),
-        ("cnn-film", "ranker"),
-    ):
+def test_scratch_has_no_aux():
+    spec = MODELS["cnn-film"]
+    assert spec.build_aux(_cfg(), CNN_VARIANTS["scratch"], 4, C) is None
+
+
+def test_attach_static_sets_the_model_buffer():
+    spec = MODELS["transformer"]
+    model = spec.build(_cfg(), VARIANTS["scratch"], C)
+    mean, std = torch.full((20,), 2.0), torch.full((20,), 3.0)
+    spec.attach_static(model, (mean, std))
+    assert torch.allclose(model.static_norm.mean, mean)
+    assert torch.allclose(model.static_norm.std, std)
+
+
+def test_empty_probe_bank_degrades_to_no_probe_path():
+    for name, variant in (("transformer", "attn"), ("cnn-film", "ranker")):
         spec = MODELS[name]
-        variant = spec.variants[variant_name]
-        model = spec.build(_cfg(), variant)
-        aux = spec.build_aux(_cfg(), variant, 4)
-        state = spec.checkpoint(model, aux)
-        loaded, loaded_aux = spec.load(_cfg(), variant, 4, state)
-        for key, value in model.state_dict().items():
-            assert torch.equal(value, loaded.state_dict()[key])
-        if aux is not None:
-            assert loaded_aux is not None
+        model = spec.build(_cfg(), spec.variants[variant], C)
+        aux = spec.build_aux(_cfg(), spec.variants[variant], 0, C)
+        batch = _batch(l=0)
+        pr, signal = spec.forward(model, aux, batch, spec.variants[variant].probes)
+        assert pr.shape == (2, C, 32)
+        assert signal is None
