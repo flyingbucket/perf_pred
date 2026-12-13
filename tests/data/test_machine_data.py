@@ -237,3 +237,71 @@ def test_unknown_channel_raises_before_decoding(tmp_path):
             channels=["nope"],
             bins=KW["bins"],
         )
+
+
+def test_unknown_machine_raises_before_scanning(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr("perf_pred.data.machine_data.scan", lambda root: calls.append(1))
+    with pytest.raises(ValueError, match="unknown machine"):
+        load_machine(tmp_path, "nope", cache_dir=tmp_path / "cache", **KW)
+    assert calls == []
+
+
+def test_custom_machines_root_is_used(tmp_path):
+    import shutil
+
+    from perf_pred.data.paths import MACHINES_ROOT
+
+    meta_root = tmp_path / "meta"
+    shutil.copytree(MACHINES_ROOT / "magi_tp", meta_root / "magi_tp")
+    md = load_machine(
+        _tree(tmp_path), "magi_tp", cache_dir=tmp_path / "cache",
+        machines_root=meta_root, **KW,
+    )
+    assert md is not None and md.static.shape == (20,)
+
+
+def test_changing_the_missing_threshold_misses_the_cache(tmp_path, monkeypatch):
+    root = _tree(tmp_path)
+    load_machine(root, "magi_tp", cache_dir=tmp_path / "cache", **KW)
+    calls = []
+    real = machine_data.decode
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("perf_pred.data.machine_data.decode", counting)
+    load_machine(
+        root, "magi_tp", cache_dir=tmp_path / "cache", max_missing_frac=0.25, **KW
+    )
+    assert len(calls) == 6
+
+
+def test_touching_static_metadata_misses_the_cache(tmp_path, monkeypatch):
+    import os
+    import shutil
+
+    from perf_pred.data.paths import MACHINES_ROOT
+
+    root = _tree(tmp_path)
+    meta_root = tmp_path / "meta"
+    shutil.copytree(MACHINES_ROOT / "magi_tp", meta_root / "magi_tp")
+    load_machine(
+        root, "magi_tp", cache_dir=tmp_path / "cache", machines_root=meta_root, **KW
+    )
+    calls = []
+    real = machine_data.decode
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("perf_pred.data.machine_data.decode", counting)
+    static = meta_root / "magi_tp" / "static.toml"
+    stat = static.stat()
+    os.utime(static, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+    load_machine(
+        root, "magi_tp", cache_dir=tmp_path / "cache", machines_root=meta_root, **KW
+    )
+    assert len(calls) == 6

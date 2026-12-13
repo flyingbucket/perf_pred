@@ -26,16 +26,24 @@ def test_roots_are_relative_paths():
 
 
 def test_static_toml_points_at_machine_file():
-    assert static_toml("magi_tp").name == "static.toml"
+    assert static_toml(MACHINES_ROOT, "magi_tp").name == "static.toml"
 
 
 def test_static_toml_lives_under_machines_root():
-    assert static_toml("magi_tp") == MACHINES_ROOT / "magi_tp" / "static.toml"
-    assert static_toml("magi_tp").is_file()
+    path = static_toml(MACHINES_ROOT, "magi_tp")
+    assert path == MACHINES_ROOT / "magi_tp" / "static.toml"
+    assert path.is_file()
 
 
 def test_machine_toml_lives_under_machines_root():
-    assert machine_toml("magi_tp") == MACHINES_ROOT / "magi_tp" / "machine.toml"
-    assert machine_toml("magi_tp").name == "machine.toml"
-    assert machine_toml("magi_tp").is_file()
-    assert machine_toml("magi_tp") != static_toml("magi_tp")
+    path = machine_toml(MACHINES_ROOT, "magi_tp")
+    assert path == MACHINES_ROOT / "magi_tp" / "machine.toml"
+    assert path.name == "machine.toml"
+    assert path.is_file()
+    assert path != static_toml(MACHINES_ROOT, "magi_tp")
+
+
+def test_custom_machines_root_is_used():
+    root = Path("/tmp/some-machines")
+    assert static_toml(root, "arm_server") == root / "arm_server" / "static.toml"
+    assert machine_toml(root, "arm_server") == root / "arm_server" / "machine.toml"

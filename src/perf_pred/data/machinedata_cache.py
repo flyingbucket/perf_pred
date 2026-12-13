@@ -39,13 +39,15 @@ def cache_tag(
     bins: Mapping[str, int],
     probe_T: int,
     fingerprint: str,
+    max_missing_frac: float,
 ) -> str:
-    """Hash the cache identity: channel order, every bin width, probe width, source."""
+    """Hash the cache identity: channels, bins, probe width, threshold, source."""
     payload = json.dumps(
         {
             "channels": list(channels),
             "bins": {str(kind): int(width) for kind, width in bins.items()},
             "probe_T": int(probe_T),
+            "max_missing_frac": float(max_missing_frac),
             "fingerprint": fingerprint,
         },
         sort_keys=True,
@@ -54,13 +56,21 @@ def cache_tag(
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
-def fingerprint(files: Sequence[ParsedFile]) -> str:
-    """Hash each file's path, size and mtime, in the given order."""
+def fingerprint(
+    files: Sequence[ParsedFile], extra: Sequence[Path] = ()
+) -> str:
+    """Hash each file's path, size and mtime, then any extra file's."""
     digest = hashlib.sha1()
     for file in files:
         stat = file.path.stat()
         digest.update(
             f"{file.path}\x00{stat.st_size}\x00{stat.st_mtime_ns}\n".encode("utf-8")
+        )
+    for path in extra:
+        path = Path(path)
+        stat = path.stat()
+        digest.update(
+            f"{path}\x00{stat.st_size}\x00{stat.st_mtime_ns}\n".encode("utf-8")
         )
     return digest.hexdigest()
 
@@ -115,6 +125,7 @@ def _sidecar(md: MachineData, meta: Mapping) -> dict:
         "channels": [str(name) for name in channels],
         "bins": {str(kind): int(width) for kind, width in (meta.get("bins") or {}).items()},
         "probe_T": int(meta.get("probe_T") or 0),
+        "max_missing_frac": float(meta.get("max_missing_frac") or 0.0),
         "source": meta.get("source"),
     }
 
@@ -202,6 +213,9 @@ def _matches(sidecar: Mapping, expect: Mapping) -> bool:
             return False
     if "probe_T" in expect and sidecar.get("probe_T") != int(expect["probe_T"]):
         return False
+    if "max_missing_frac" in expect:
+        if sidecar.get("max_missing_frac") != float(expect["max_missing_frac"]):
+            return False
     return True
 
 

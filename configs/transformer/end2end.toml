@@ -45,3 +45,17 @@ train = 1024
 ref = 1024
 test = 1024
 probe = 64
+
+[data]
+perfcount_root = "data/PerfCount_processed"
+machines_root = "data/machines"
+cache_dir = "data/cache"
+channels = ["cycles", "branches", "branch_misses",
+            "l1_dcache_loads", "l1_dcache_load_misses", "dtlb_load_misses"]
+machines = ["magi_tp", "magi_desktop"]
+max_missing_frac = 0.1
+
+[data.bins]
+spec = 1024
+hybrid = 1024
+probe = 64

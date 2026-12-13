@@ -52,6 +52,7 @@ def _cfg(machines: tuple[str, ...], **kw) -> SimpleNamespace:
         "bins": {"spec": ROWS, "hybrid": ROWS, "probe": ROWS},
         "cache_dir": Path("data/cache"),
         "max_missing_frac": 0.1,
+        "machines_root": Path("data/machines"),
     }
     fields.update(kw)
     return SimpleNamespace(**fields)
@@ -113,6 +114,7 @@ def test_load_data_forwards_the_config_to_load_machine(monkeypatch):
         "bins": cfg.bins,
         "cache_dir": cfg.cache_dir,
         "max_missing_frac": cfg.max_missing_frac,
+        "machines_root": cfg.machines_root,
     }
 
 

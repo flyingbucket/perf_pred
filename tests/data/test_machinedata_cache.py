@@ -52,6 +52,7 @@ def _meta(**overrides) -> dict:
         "channels": list(CHANNELS),
         "bins": dict(BINS),
         "probe_T": PROBE_T,
+        "max_missing_frac": 0.1,
         "source": "data/PerfCount_processed/magi_tp",
     }
     meta.update(overrides)
@@ -84,20 +85,21 @@ def _corrupt_arrays(path: Path, **changes: np.ndarray) -> None:
 
 
 def test_cache_tag_is_stable_and_ignores_mapping_order():
-    left = cache_tag(CHANNELS, BINS, PROBE_T, "fp")
-    right = cache_tag(CHANNELS, {"hybrid": 4, "spec": 4}, PROBE_T, "fp")
+    left = cache_tag(CHANNELS, BINS, PROBE_T, "fp", 0.1)
+    right = cache_tag(CHANNELS, {"hybrid": 4, "spec": 4}, PROBE_T, "fp", 0.1)
     assert left == right
 
 
 def test_cache_tag_changes_with_every_input():
-    base = cache_tag(CHANNELS, BINS, PROBE_T, "fp")
+    base = cache_tag(CHANNELS, BINS, PROBE_T, "fp", 0.1)
     variants = {
-        cache_tag(("branches", "cycles"), BINS, PROBE_T, "fp"),
-        cache_tag(CHANNELS, {"spec": 8, "hybrid": 8}, PROBE_T, "fp"),
-        cache_tag(CHANNELS, BINS, PROBE_T + 1, "fp"),
-        cache_tag(CHANNELS, BINS, PROBE_T, "other"),
+        cache_tag(("branches", "cycles"), BINS, PROBE_T, "fp", 0.1),
+        cache_tag(CHANNELS, {"spec": 8, "hybrid": 8}, PROBE_T, "fp", 0.1),
+        cache_tag(CHANNELS, BINS, PROBE_T + 1, "fp", 0.1),
+        cache_tag(CHANNELS, BINS, PROBE_T, "other", 0.1),
+        cache_tag(CHANNELS, BINS, PROBE_T, "fp", 0.2),
     }
-    assert len(variants) == 4
+    assert len(variants) == 5
     assert base not in variants
 
 
@@ -153,6 +155,7 @@ def test_save_writes_sidecar_next_to_npz(tmp_path):
         "channels": list(CHANNELS),
         "bins": dict(BINS),
         "probe_T": PROBE_T,
+        "max_missing_frac": 0.1,
         "source": "data/PerfCount_processed/magi_tp",
     }
     with np.load(path) as data:
@@ -227,6 +230,7 @@ def test_load_miss_returns_none_for_corrupt_sidecar(tmp_path):
         {"channels": ["cycles"]},
         {"bins": {"spec": 8, "hybrid": 8}},
         {"probe_T": 3},
+        {"max_missing_frac": 0.2},
         {"machine": ""},
     ],
 )
@@ -245,6 +249,7 @@ def test_load_miss_returns_none_for_mismatched_expected_meta(tmp_path):
     assert load(path, _meta(channels=["branches", "cycles"])) is None
     assert load(path, _meta(bins={"spec": 8, "hybrid": 8})) is None
     assert load(path, _meta(probe_T=8)) is None
+    assert load(path, _meta(max_missing_frac=0.2)) is None
 
 
 def test_load_miss_returns_none_for_inconsistent_arrays(tmp_path):

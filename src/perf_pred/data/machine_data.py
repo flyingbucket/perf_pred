@@ -17,7 +17,8 @@ from perf_pred.data.channels import validate
 from perf_pred.data.decoder import ShortSeries, decode
 from perf_pred.data.index import ParsedFile, scan
 from perf_pred.data.machinedata_cache import cache_tag, fingerprint, load, save
-from perf_pred.data.paths import machine_toml, static_toml
+from perf_pred.data.machines import host_of
+from perf_pred.data.paths import MACHINES_ROOT, machine_toml, static_toml
 from perf_pred.data.resolve_static import group_for_cpu, vector
 from perf_pred.data.schemas import MachineData, ProbeLibrary, SeriesTree
 
@@ -51,6 +52,7 @@ def load_machine(
     bins: Mapping[str, int],
     cache_dir: Path,
     max_missing_frac: float = 0.1,
+    machines_root: Path = MACHINES_ROOT,
 ) -> MachineData | None:
     """Load one machine, or ``None`` when no file exists or the drop limit hits.
 
@@ -66,19 +68,34 @@ def load_machine(
         )
     probe_T = int(bins["probe"])
 
+    host = host_of(machine)
     files = [file for file in scan(root) if file.machine == machine]
     if not files:
         return None
-    host = files[0].host
+    seen_hosts = {file.host for file in files}
+    if seen_hosts != {host}:
+        raise ValueError(
+            f"machine {machine!r} maps to host {host!r}, but scan found "
+            f"{sorted(seen_hosts)}"
+        )
     validate(host, channels)
 
-    tag = cache_tag(channels, bins, probe_T, fingerprint(files))
+    static_path = static_toml(machines_root, host)
+    machine_path = machine_toml(machines_root, host)
+    tag = cache_tag(
+        channels,
+        bins,
+        probe_T,
+        fingerprint(files, extra=(static_path, machine_path)),
+        max_missing_frac,
+    )
     meta = {
         "tag": tag,
         "channels": list(channels),
         "bins": dict(bins),
         "probe_T": probe_T,
-        "source": str(root / host),
+        "max_missing_frac": max_missing_frac,
+        "source": str(Path(root) / host),
     }
     path = Path(cache_dir) / "machine_data" / machine / f"{tag}.npz"
     cached = load(path, meta)
@@ -131,7 +148,7 @@ def load_machine(
             stacklevel=2,
         )
 
-    static = vector(static_toml(host), group_for_cpu(machine_toml(host), files[0].cpu))
+    static = vector(static_path, group_for_cpu(machine_path, files[0].cpu))
     loaded = MachineData(
         machine=machine,
         data=data,
@@ -163,6 +180,7 @@ def load_data(cfg) -> list[MachineData]:
             bins=cfg.bins,
             cache_dir=cfg.cache_dir,
             max_missing_frac=cfg.max_missing_frac,
+            machines_root=cfg.machines_root,
         )
         if machine_data is None:
             warnings.warn(

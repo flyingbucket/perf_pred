@@ -1,0 +1,10 @@
+machine,host,cpu,arch,family
+x86_server,x86_server,,x86,perfcount
+x86_desktop_heterogeneous_cpu0,x86_desktop_heterogeneous,0,x86,perfcount
+x86_desktop_heterogeneous_cpu16,x86_desktop_heterogeneous,16,x86,perfcount
+arm_server,arm_server,,arm,perfcount
+arm_desktop,arm_desktop,,arm,perfcount
+arm_edge_heterogeneous_cpu1,arm_edge_heterogeneous,1,arm,perfcount
+arm_edge_heterogeneous_cpu4,arm_edge_heterogeneous,4,arm,perfcount
+magi_tp,magi_tp,,x86,magi
+magi_desktop,magi_desktop,,x86,magi
