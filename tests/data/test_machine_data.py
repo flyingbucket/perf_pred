@@ -8,9 +8,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from perf_pred.data import machine_data
 from perf_pred.data.machine_data import load_machine
 
-CHANNELS = ["cycles:u", "l1-dcache-loads:u"]
+CHANNELS = ["cycles", "l1_dcache_loads"]
 KW = dict(channels=CHANNELS, bins={"spec": 4, "hybrid": 4, "probe": 4})
 
 ROWS = 4
@@ -54,9 +55,7 @@ def _tree(
     for bench in ("bench_a", "bench_b"):
         for phase in range(3):
             drop = (
-                drop_column
-                if only_phase is None or phase == only_phase
-                else None
+                drop_column if only_phase is None or phase == only_phase else None
             )
             _write_csv(
                 root
@@ -77,12 +76,13 @@ def _tree(
 
 def test_series_missing_a_channel_is_dropped(tmp_path):
     root = _tree(tmp_path, drop_column="l1_dcache_loads", only_phase=1)
-    with pytest.warns(RuntimeWarning, match="l1-dcache-loads:u"):
+    with pytest.warns(RuntimeWarning, match="l1_dcache_loads"):
         md = load_machine(
             root, "magi_tp", cache_dir=tmp_path / "cache", max_missing_frac=0.5, **KW
         )
     assert md is not None
     assert {p for t in md.data.values() for p in t["4.2GHz"]} == {0, 2}
+    assert md.static.shape == (20,)
 
 
 def test_short_series_do_not_drop_the_machine(tmp_path):
@@ -156,7 +156,7 @@ def test_second_load_skips_decoding(tmp_path, monkeypatch):
         md.data["bench_a"]["4.2GHz"][0].rates,
         first.data["bench_a"]["4.2GHz"][0].rates,
     )
-    assert md.probe_library.keys() == first.probe_library.keys()
+    assert md.probe_library.names() == first.probe_library.names()
 
 
 def test_cache_is_one_npz_under_the_machine_directory(tmp_path):
@@ -164,8 +164,29 @@ def test_cache_is_one_npz_under_the_machine_directory(tmp_path):
     cache_dir = tmp_path / "cache"
     md = load_machine(root, "magi_tp", cache_dir=cache_dir, **KW)
     assert md is not None
-    cached = list((cache_dir / "magi_tp").glob("*.npz"))
+    cached = list((cache_dir / "machine_data" / "magi_tp").glob("*.npz"))
     assert len(cached) == 1 and cached[0].with_suffix(".json").exists()
+
+
+def test_new_channels_miss_the_cache(tmp_path, monkeypatch):
+    root = _tree(tmp_path)
+    load_machine(root, "magi_tp", cache_dir=tmp_path / "cache", **KW)
+    calls = []
+    real = machine_data.decode
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("perf_pred.data.machine_data.decode", counting)
+    load_machine(
+        root,
+        "magi_tp",
+        cache_dir=tmp_path / "cache",
+        channels=["cycles"],
+        bins=KW["bins"],
+    )
+    assert len(calls) == 6
 
 
 def test_dropped_machine_is_not_cached(tmp_path):
@@ -173,7 +194,7 @@ def test_dropped_machine_is_not_cached(tmp_path):
     cache_dir = tmp_path / "cache"
     with pytest.warns(RuntimeWarning):
         assert load_machine(root, "magi_tp", cache_dir=cache_dir, **KW) is None
-    assert not (cache_dir / "magi_tp").exists()
+    assert not (cache_dir / "machine_data" / "magi_tp").exists()
 
 
 def test_machine_without_files_returns_none(tmp_path):
@@ -205,3 +226,14 @@ def test_duplicate_bench_freq_phase_key_raises(tmp_path):
     )
     with pytest.raises(ValueError, match="bench_a"):
         load_machine(root, "magi_tp", cache_dir=tmp_path / "cache", **KW)
+
+
+def test_unknown_channel_raises_before_decoding(tmp_path):
+    with pytest.raises(ValueError, match="nope"):
+        load_machine(
+            _tree(tmp_path),
+            "magi_tp",
+            cache_dir=tmp_path / "cache",
+            channels=["nope"],
+            bins=KW["bins"],
+        )

@@ -1,12 +1,7 @@
-"""Machine id lists grouped by instruction-set architecture.
-
-Entries are the machine ids produced by ``index.scan``, not host directory
-names.  ``scan`` collapses ``<host>_cpu<k>`` back to ``<host>`` when the host has
-a single cpu group, and keeps the suffix only when several groups exist, so the
-ids below must match the post-collapse names.
+"""Machine ids produced by ``index.scan``, grouped by instruction set.
 
 Cross-architecture pairs are never built: cycles per instruction do not transfer
-between them.
+between x86 and arm.
 """
 
 from __future__ import annotations
@@ -28,9 +23,9 @@ ARCH_MACHINES: dict[str, tuple[str, ...]] = {
 }
 
 PERFCOUNT_MACHINES: tuple[str, ...] = ARCH_MACHINES["x86"] + ARCH_MACHINES["arm"]
-
 MAGI_MACHINES: tuple[str, ...] = ("magi_tp", "magi_desktop")
 
+# NOTE: this should resolve from config file, and magi_tp magi_desktop are also x86 machines
 SRC_MACHINE = "magi_tp"
 DST_MACHINE = "magi_desktop"
 
@@ -47,9 +42,9 @@ def arch_of(machine: str) -> str:
 
 def within_arch_pairs(machines: Sequence[str]) -> list[tuple[str, str]]:
     """Ordered same-architecture pairs, both directions, no self pairs."""
-    out: list[tuple[str, str]] = []
-    for src in machines:
-        for dst in machines:
-            if src != dst and arch_of(src) == arch_of(dst):
-                out.append((src, dst))
-    return out
+    return [
+        (src, dst)
+        for src in machines
+        for dst in machines
+        if src != dst and arch_of(src) == arch_of(dst)
+    ]

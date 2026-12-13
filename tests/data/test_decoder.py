@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from perf_pred.data.channels import INSTRUCTIONS_COLUMN, resolve
+from perf_pred.data.channels import INSTRUCTIONS_COLUMN
 from perf_pred.data.decoder import (
     ShortSeries,
     bin_edges,
@@ -16,6 +16,8 @@ from perf_pred.data.decoder import (
     decode,
     decode_frame,
 )
+
+HOST = "magi_tp"
 
 
 def _csv(
@@ -47,8 +49,9 @@ def test_bins_are_equal_in_instructions_not_rows(tmp_path):
     # atomic 10-instruction blocks, so bin0 takes 2 rows (20) and bin1 3 rows (30).
     rates = decode(
         _csv(tmp_path, inst=[10, 10, 10, 10, 10], cycles=[1, 1, 1, 1, 1]),
-        {"cycles:u": "cpu_cycles"},
-        T=2,
+        HOST,
+        ["cycles"],
+        2,
     ).rates
     assert rates.shape == (1, 2)
     assert np.allclose(rates[0], 0.1)
@@ -59,8 +62,9 @@ def test_short_tail_merges_into_last_bin(tmp_path):
     # including the 5-instruction short tail).
     ps = decode(
         _csv(tmp_path, inst=[10, 10, 10, 5], cycles=[1, 1, 1, 1]),
-        {"cycles:u": "cpu_cycles"},
-        T=2,
+        HOST,
+        ["cycles"],
+        2,
     )
     assert ps.rates.shape == (1, 2)
     assert np.allclose(ps.rates[0], [1 / 10, 3 / 25])
@@ -71,8 +75,9 @@ def test_exact_multiple_bins_are_not_empty(tmp_path):
     # side="left" would cut an empty bin at every cut point.
     rates = decode(
         _csv(tmp_path, inst=[10] * 10, cycles=[1] * 10),
-        {"cycles:u": "cpu_cycles"},
-        T=10,
+        HOST,
+        ["cycles"],
+        10,
     ).rates
     assert rates.shape == (1, 10)
     assert np.allclose(rates[0], 0.1)
@@ -82,17 +87,19 @@ def test_series_shorter_than_T_is_rejected(tmp_path):
     with pytest.raises(ShortSeries):
         decode(
             _csv(tmp_path, inst=[1, 1], cycles=[1, 1]),
-            {"cycles:u": "cpu_cycles"},
-            T=4,
+            HOST,
+            ["cycles"],
+            4,
         )
 
 
 def test_missing_column_names_the_event(tmp_path):
-    with pytest.raises(KeyError, match="l1-dcache-loads:u"):
+    with pytest.raises(KeyError, match="l1_dcache_loads"):
         decode(
             _csv(tmp_path, inst=[10], cycles=[1]),
-            {"l1-dcache-loads:u": "l1-dcache-loads"},
-            T=1,
+            HOST,
+            ["l1_dcache_loads"],
+            1,
         )
 
 
@@ -100,13 +107,13 @@ def test_missing_instructions_column_is_named(tmp_path):
     path = tmp_path / "run.csv"
     path.write_text("cpu_cycles\n1\n")
     with pytest.raises(KeyError, match=INSTRUCTIONS_COLUMN):
-        decode(path, {"cycles:u": "cpu_cycles"}, T=1)
+        decode(path, HOST, ["cycles"], 1)
 
 
 def test_short_series_error_names_path_and_T(tmp_path):
     path = _csv(tmp_path, inst=[1, 1], cycles=[1, 1])
     with pytest.raises(ShortSeries) as excinfo:
-        decode(path, {"cycles:u": "cpu_cycles"}, T=4)
+        decode(path, HOST, ["cycles"], 4)
     message = str(excinfo.value)
     assert str(path) in message
     assert "T=4" in message
@@ -115,34 +122,31 @@ def test_short_series_error_names_path_and_T(tmp_path):
 def test_zero_instruction_bin_is_rejected(tmp_path):
     path = _csv(tmp_path, inst=[0, 0], cycles=[1, 1])
     with pytest.raises(ShortSeries, match="no instructions"):
-        decode(path, {"cycles:u": "cpu_cycles"}, T=2)
+        decode(path, HOST, ["cycles"], 2)
 
 
 def test_non_positive_T_is_rejected(tmp_path):
     path = _csv(tmp_path, inst=[10], cycles=[1])
     with pytest.raises(ValueError, match="T"):
-        decode(path, {"cycles:u": "cpu_cycles"}, T=0)
+        decode(path, HOST, ["cycles"], 0)
 
 
 def test_rates_are_float32(tmp_path):
     rates = decode(
         _csv(tmp_path, inst=[10, 10], cycles=[1, 1]),
-        {"cycles:u": "cpu_cycles"},
-        T=2,
+        HOST,
+        ["cycles"],
+        2,
     ).rates
     assert rates.dtype == np.float32
 
 
-def test_channel_rows_follow_the_headers_mapping(tmp_path):
+def test_channel_rows_follow_canonical_order(tmp_path):
     path = _csv(tmp_path, inst=[10, 10], cycles=[1, 1], extra={"branches": [3, 3]})
-    rates = decode(
-        path,
-        {"branches:u": "branches", "cycles:u": "cpu_cycles"},
-        T=2,
-    ).rates
+    rates = decode(path, HOST, ["branches", "cycles"], 2).rates
     assert rates.shape == (2, 2)
-    assert np.allclose(rates[0], 3 / 10)
-    assert np.allclose(rates[1], 1 / 10)
+    assert np.allclose(rates[0], 1 / 10)
+    assert np.allclose(rates[1], 3 / 10)
 
 
 def test_arm_server_hyphen_header_is_used(tmp_path):
@@ -152,18 +156,29 @@ def test_arm_server_hyphen_header_is_used(tmp_path):
         cycles=[1, 1],
         extra={"l1-dcache-loads": [5, 5]},
     )
-    headers = resolve("arm_server", ["l1-dcache-loads:u"])
-    rates = decode(path, headers, T=2).rates
+    rates = decode(path, "arm_server", ["l1_dcache_loads"], 2).rates
     assert np.allclose(rates[0], 0.5)
+
+
+def test_non_canonical_event_is_rejected(tmp_path):
+    path = _csv(tmp_path, inst=[10], cycles=[1])
+    with pytest.raises(ValueError, match="cycles:u"):
+        decode(path, HOST, ["cycles:u"], 1)
+
+
+def test_unknown_machine_is_rejected(tmp_path):
+    path = _csv(tmp_path, inst=[10], cycles=[1])
+    with pytest.raises(ValueError, match="nope"):
+        decode(path, "nope", ["cycles"], 1)
 
 
 def test_decode_frame_matches_decode(tmp_path):
     path = _csv(tmp_path, inst=[10, 10, 10, 5], cycles=[1, 2, 3, 4])
     frame = pl.read_csv(path)
-    headers = {"cycles:u": "cpu_cycles"}
+    headers = {"cycles": "cpu_cycles"}
     assert np.allclose(
         decode_frame(frame, headers, T=2).rates,
-        decode(path, headers, T=2).rates,
+        decode(path, HOST, ["cycles"], T=2).rates,
     )
 
 

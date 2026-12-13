@@ -1,13 +1,8 @@
 """Decode a PerfCount CSV into an equal-instruction ``ProgressSeries``.
 
-A PerfCount CSV has one row per 10M-instruction block plus one short final row.
-Rows are atomic: a bin boundary inside a row moves to the next row boundary, so
-the short tail always joins the last bin.  ``rates`` is events per retired
-instruction, never per second.
-
-This is the only module that interprets CSV numerics.  ``decode`` reads the
-requested columns and delegates to ``decode_frame``, which Task 11 also reuses
-on in-memory frames from the raw noise-floor runs.
+Rows are 10M-instruction blocks plus one short final row.  A bin boundary inside
+a row moves to the next row boundary, so the tail joins the last bin.  ``rates``
+is events per retired instruction, never per second.
 """
 
 from __future__ import annotations
@@ -18,26 +13,16 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from perf_pred.data.channels import INSTRUCTIONS_COLUMN
+from perf_pred.data.channels import INSTRUCTIONS_COLUMN, order, resolve
 from perf_pred.data.schemas import ProgressSeries
 
 
 class ShortSeries(Exception):
-    """The series cannot fill ``T`` instruction bins.
-
-    Raised when the total instruction count is below ``T`` or when any bin ends
-    up with zero instructions, so no rate can be divided by it.
-    """
+    """The series cannot fill ``T`` non-empty instruction bins."""
 
 
 def bin_edges(instructions: np.ndarray, T: int) -> np.ndarray:
-    """Return the ``T + 1`` row indices that cut ``instructions`` into T bins.
-
-    ``edges[0]`` is 0 and ``edges[T]`` is the number of rows.  Cuts are made on
-    the cumulative instruction count with ``side="right"``: a cut exactly on a
-    row total keeps that row in the earlier bin, so an exact multiple never
-    produces an empty bin.
-    """
+    """Return the ``T + 1`` row indices that cut ``instructions`` into T bins."""
     cumulative = np.cumsum(np.asarray(instructions, dtype=np.float64))
     n = cumulative.size
     total = float(cumulative[-1]) if n else 0.0
@@ -52,11 +37,7 @@ def bin_edges(instructions: np.ndarray, T: int) -> np.ndarray:
 def bin_rates(
     counts: np.ndarray, instructions: np.ndarray, edges: np.ndarray
 ) -> np.ndarray:
-    """Return ``(C, T)`` float32 rates: summed counts over summed instructions.
-
-    Every bin must contain at least one instruction; an empty bin means the
-    series is too short and raises ``ShortSeries``.
-    """
+    """Sum counts and instructions per bin, then return ``(C, T)`` float32 rates."""
     counts = np.asarray(counts, dtype=np.float64)
     instructions = np.asarray(instructions, dtype=np.float64)
     edges = np.asarray(edges, dtype=np.intp)
@@ -82,7 +63,6 @@ def bin_rates(
 
 
 def _missing_columns(columns: Sequence[str], headers: dict[str, str]) -> list[str]:
-    """Canonical names whose CSV header, or ``instructions``, is absent."""
     present = set(columns)
     missing = [event for event, header in headers.items() if header not in present]
     if INSTRUCTIONS_COLUMN not in present:
@@ -101,12 +81,18 @@ def _require_columns(
         )
 
 
-def decode(path: Path, headers: dict[str, str], T: int) -> ProgressSeries:
-    """Decode one PerfCount CSV into a ``(len(headers), T)`` series.
+def decode(
+    path: Path, host: str, channels: Sequence[str], T: int
+) -> ProgressSeries:
+    """Decode one CSV for ``host`` using canonical channel names.
 
-    ``headers`` maps canonical event names to this machine's CSV headers; its
-    order becomes the channel row order.  Only the requested columns are read.
+    ``channels`` are canonical event names.  They are sorted into the global
+    channel order and resolved through ``channels.EVENT_COLUMNS`` for ``host``.
+    Unknown names, unknown machines and missing CSV columns are hard errors.
     """
+    if T <= 0:
+        raise ValueError(f"T must be positive, got {T}")
+    headers = resolve(host, order(channels))
     needed = list(dict.fromkeys([INSTRUCTIONS_COLUMN, *headers.values()]))
     try:
         df = pl.read_csv(path, columns=needed)
@@ -132,9 +118,7 @@ def decode_frame(
     instructions = df[INSTRUCTIONS_COLUMN].to_numpy().astype(np.float64)
     edges = bin_edges(instructions, T)
     if headers:
-        counts = np.vstack(
-            [df[header].to_numpy() for header in headers.values()]
-        )
+        counts = np.vstack([df[header].to_numpy() for header in headers.values()])
     else:
         counts = np.empty((0, instructions.size))
 

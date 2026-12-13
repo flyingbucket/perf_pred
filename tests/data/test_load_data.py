@@ -12,20 +12,10 @@ import pytest
 from perf_pred.data.machine_data import load_data
 from perf_pred.data.schemas import MachineData
 
-HEADERS = {
-    "cycles:u": "cpu_cycles",
-    "branches:u": "branches",
-    "branch-misses:u": "branch_misses",
-    "l1-dcache-loads:u": "l1_dcache_loads",
-    "l1-dcache-load-misses:u": "l1_dcache_load_misses",
-    "dtlb-load-misses:u": "dtlb_load_misses",
-}
-CHANNELS = tuple(HEADERS)
-"""Every channel the fixture exports, in canonical order."""
+CHANNELS = ("cycles", "l1_dcache_loads")
+HEADERS = {"cycles": "cpu_cycles", "l1_dcache_loads": "l1_dcache_loads"}
 
 ROWS = 4
-"""Instruction blocks per synthetic series; each block retires 10 instructions."""
-
 INSTRUCTIONS = 10
 
 
@@ -51,9 +41,7 @@ def _tree(root: Path) -> Path:
 
 
 def _md(machine: str) -> MachineData:
-    return MachineData(
-        machine=machine, data={}, static=np.zeros(16), probe_library={}
-    )
+    return MachineData(machine=machine, data={}, static=np.zeros(20))
 
 
 def _cfg(machines: tuple[str, ...], **kw) -> SimpleNamespace:
