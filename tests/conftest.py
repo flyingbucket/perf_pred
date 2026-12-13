@@ -1,13 +1,5 @@
-"""Quarantine tests for the pre-refactor pipeline.
+"""Shared test fixtures.
 
-``training`` and ``models`` still import the removed parquet/npz data layer.
-They are rewritten in the pipeline phase, so they must not break collection
-of the data suite.  Remove entries as each module migrates.
+Nothing is quarantined: the data, pairing, config, models and training
+packages all run in the current architecture.
 """
-
-collect_ignore = [
-    "models",
-    "training",
-    "scripts",
-    "test_config.py",
-]

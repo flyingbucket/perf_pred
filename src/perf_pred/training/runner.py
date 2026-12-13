@@ -1,0 +1,214 @@
+"""Shared training mechanics: device, loss, optimizer, one stage, evaluation."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import torch
+import torch.nn.functional as F
+from torch import Tensor
+
+from perf_pred.data.schemas import MachineData, Pair
+from perf_pred.models.baselines import Pred, fit_affine, identity
+from perf_pred.training.datasets import PairDataset, loader
+
+EPS = 1e-6
+
+
+def resolve(name: str) -> torch.device:
+    text = name.strip()
+    if text == "cpu":
+        return torch.device("cpu")
+    if text != "cuda" and not text.startswith("cuda:"):
+        raise ValueError(f"unknown device {name!r}; use 'cuda', 'cuda:N' or 'cpu'")
+    if not torch.cuda.is_available():
+        raise RuntimeError(
+            f"device={text!r} was requested but CUDA is not available; "
+            'set device = "cpu" explicitly to train without a GPU'
+        )
+    return torch.device(text)
+
+
+def demo_loss(pred_log1p: Tensor, gt_rates: Tensor, lam: float) -> tuple[Tensor, Tensor, Tensor]:
+    """``L_mag + lam * L_shape``; the KL term alone is magnitude-blind."""
+    r_hat = torch.expm1(pred_log1p).clamp_min(0)
+    gt_log1p = torch.log1p(gt_rates).expand_as(pred_log1p)
+    mag_bin = F.huber_loss(pred_log1p, gt_log1p, reduction="mean", delta=1.0)
+    err = (torch.log1p(r_hat.sum(-1)) - torch.log1p(gt_rates.sum(-1))).abs()
+    mag_tot = torch.where(err < 1.0, 0.5 * err**2, err - 0.5).mean()
+    p = (gt_rates + EPS) / (gt_rates.sum(-1, keepdim=True) + EPS * gt_rates.shape[-1])
+    q = (r_hat + EPS) / (r_hat.sum(-1, keepdim=True) + EPS * r_hat.shape[-1])
+    shape = (p * (p.log() - q.log())).sum(dim=-1).mean()
+    mag = mag_bin + mag_tot
+    return mag + lam * shape, mag, shape
+
+
+def metrics(pred: Pred, gt: Pred) -> dict[str, float]:
+    r_hat = torch.as_tensor(pred.rates, dtype=torch.float32)
+    r = torch.as_tensor(gt.rates, dtype=torch.float32)
+    err = torch.log1p(r_hat) - torch.log1p(r)
+    total = (torch.log1p(r_hat.sum(-1)) - torch.log1p(r.sum(-1))).abs().mean()
+    shape = demo_loss(torch.log1p(r_hat), r, lam=0.0)[2]
+    return {
+        "log1p_rmse": float(err.pow(2).mean().sqrt()),
+        "log1p_rmse_per_ch": float(err.pow(2).mean(dim=-1).sqrt().mean()),
+        "total_rate_logratio": float(total),
+        "shape_kl": float(shape),
+    }
+
+
+@dataclass(frozen=True)
+class Env:
+    cfg: Any
+    machines: Mapping[str, MachineData]
+    channels: tuple[str, ...]
+    probes_t: int
+    device: torch.device
+    history: Callable[[dict], None]
+
+
+def _dataset(env: Env, pairs: list[Pair]) -> PairDataset:
+    return PairDataset(pairs, env.machines, env.channels, env.probes_t)
+
+
+def _optimizer(spec, model, aux, weight_decay: float, lr: float):
+    no_decay = {id(p) for p in spec.no_decay(model, aux)}
+    params = list(model.parameters()) + ([] if aux is None else list(aux.parameters()))
+    opt = torch.optim.AdamW(
+        [{"params": [p for p in params if id(p) not in no_decay],
+          "weight_decay": weight_decay},
+         {"params": [p for p in params if id(p) in no_decay], "weight_decay": 0.0}],
+        lr=lr,
+    )
+    for group in opt.param_groups:
+        group["base_lr"] = group["lr"]
+    return opt
+
+
+def _loss(env, spec, model, aux, variant, batch) -> Tensor:
+    pred, signal = spec.forward(model, aux, batch, variant.probes)
+    loss = demo_loss(pred, batch.gr, env.cfg.lam)[0]
+    extra = spec.aux_loss(aux, batch, signal, variant.probes)
+    return loss + env.cfg.aux_coef * extra if extra is not None else loss
+
+
+def _epoch(env, spec, model, aux, variant, data, opt) -> float:
+    model.train()
+    total, seen = 0.0, 0
+    for batch in data:
+        batch = batch.to(env.device)
+        loss = _loss(env, spec, model, aux, variant, batch)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        total, seen = total + float(loss.detach()) * len(batch.pairs), seen + len(batch.pairs)
+    return total / max(seen, 1)
+
+
+def _val_loss(env, spec, model, aux, variant, pairs: list[Pair]) -> float:
+    model.eval()
+    total, seen = 0.0, 0
+    with torch.no_grad():
+        for batch in loader(_dataset(env, pairs), env.cfg.batch_size):
+            batch = batch.to(env.device)
+            loss = _loss(env, spec, model, aux, variant, batch)
+            total, seen = total + float(loss) * len(batch.pairs), seen + len(batch.pairs)
+    return total / max(seen, 1)
+
+
+def _state(model) -> dict | None:
+    if model is None:
+        return None
+    return {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+
+def fit(
+    env: Env, spec, model, aux, variant, pairs: list[Pair], epochs: int, *,
+    lr: float | None = None, stage: str = "fit", arm: str = "", fold: int = -1,
+    seed: int | None = None, val_pairs: list[Pair] | None = None, patience: int = 0,
+) -> None:
+    """Train one stage; an optional val loss drives early stopping."""
+    if not pairs:
+        raise ValueError(f"stage {stage!r} has an empty training set")
+    data = loader(
+        _dataset(env, pairs), env.cfg.batch_size, shuffle=True,
+        seed=env.cfg.seed if seed is None else seed, num_workers=env.cfg.num_workers,
+    )
+    opt = _optimizer(spec, model, aux, env.cfg.weight_decay, lr or env.cfg.lr)
+    best, state, wait = None, None, 0
+    for epoch in range(epochs):
+        scale = min(1.0, (epoch + 1) / max(env.cfg.warmup_epochs, 1))
+        for group in opt.param_groups:
+            group["lr"] = group["base_lr"] * scale
+        train_loss = _epoch(env, spec, model, aux, variant, data, opt)
+        val_loss = None if not val_pairs else _val_loss(
+            env, spec, model, aux, variant, val_pairs
+        )
+        env.history({
+            "pipeline": env.cfg.pipeline, "arm": arm, "mode": variant.name,
+            "fold": fold, "stage": stage, "epoch": epoch,
+            "train_loss": train_loss, "val_loss": val_loss,
+        })
+        if val_loss is None:
+            continue
+        if best is None or val_loss < best:
+            best, state, wait = val_loss, (_state(model), _state(aux)), 0
+        else:
+            wait += 1
+            if patience and wait >= patience:
+                break
+    if state is not None:
+        model.load_state_dict(state[0])
+        if aux is not None and state[1] is not None:
+            aux.load_state_dict(state[1])
+
+
+def _rows(env, pair, pred: Pred, mode, split, arm, fold) -> list[dict]:
+    base = {
+        "pipeline": env.cfg.pipeline, "arm": arm, "mode": mode, "fold": fold,
+        "split": split, "benchmark": pair.bench_name,
+        "src_machine": pair.src_machine, "dst_machine": pair.dst_machine,
+        "src_freq": pair.src_freq_float, "dst_freq": pair.dst_freq_float,
+    }
+    scores = metrics(pred, Pred(rates=pair.dst_rate))
+    return [{**base, "metric": k, "value": v} for k, v in scores.items()]
+
+
+def evaluate(
+    env: Env, spec, model, aux, variant, pairs: list[Pair], *,
+    split: str, arm: str = "", fold: int = -1,
+) -> list[dict]:
+    """Per-pair metric rows for one variant on ``pairs``."""
+    if not pairs:
+        return []
+    model.eval()
+    rows: list[dict] = []
+    with torch.no_grad():
+        for batch in loader(_dataset(env, pairs), env.cfg.batch_size):
+            batch = batch.to(env.device)
+            pred, _ = spec.forward(model, aux, batch, variant.probes)
+            rates = torch.expm1(pred).clamp_min(0).float().cpu().numpy()
+            for i, pair in enumerate(batch.pairs):
+                rows += _rows(env, pair, Pred(rates=rates[i]), variant.name, split, arm, fold)
+    return rows
+
+
+def baseline(
+    env: Env, name: str, train_pairs: list[Pair], pairs: list[Pair], *,
+    split: str, arm: str = "", fold: int = -1,
+) -> list[dict]:
+    """Score ``identity`` or an ``affine`` model fitted on ``train_pairs``."""
+    if name == "identity":
+        predict = identity
+    elif name == "affine":
+        if not train_pairs:
+            raise ValueError("affine baseline needs a non-empty training set")
+        predict = fit_affine(train_pairs).predict
+    else:
+        raise ValueError(f"unknown baseline {name!r}")
+    rows: list[dict] = []
+    for pair in pairs:
+        rows += _rows(env, pair, predict(pair), name, split, arm, fold)
+    return rows
