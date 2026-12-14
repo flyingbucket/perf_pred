@@ -31,9 +31,7 @@ class ProgressSeries:
             )
         instructions = float(self.instructions)
         if instructions < 0.0:
-            raise ValueError(
-                f"instructions must be non-negative, got {instructions}"
-            )
+            raise ValueError(f"instructions must be non-negative, got {instructions}")
         object.__setattr__(self, "rates", rates)
         object.__setattr__(self, "instructions", instructions)
 

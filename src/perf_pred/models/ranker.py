@@ -83,9 +83,7 @@ class Ranker(nn.Module):
         """``x`` (B,C,T), ``probes`` (B,L,C,Tm) -> weights (B,L), attn (B,L,T)."""
         b, l, c, t = probes.shape
         if l != self.n_probes:
-            raise ValueError(
-                f"probe bank has {l} rows, ranker expects {self.n_probes}"
-            )
+            raise ValueError(f"probe bank has {l} rows, ranker expects {self.n_probes}")
         src = self.src_enc(x)  # (B, T, emb)
         probe_tok = self.probe_enc(probes.reshape(b * l, c, t)).reshape(b, l, -1)
         q = self.q(probe_tok)  # (B, L, emb)

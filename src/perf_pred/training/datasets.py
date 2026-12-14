@@ -66,8 +66,11 @@ class PairDataset(Dataset):
     """``Pair`` -> raw ``Sample``; machines are shared, never copied."""
 
     def __init__(
-        self, pairs: Sequence[Pair], machines: Mapping[str, MachineData],
-        channels: Sequence[str], probes_t: int,
+        self,
+        pairs: Sequence[Pair],
+        machines: Mapping[str, MachineData],
+        channels: Sequence[str],
+        probes_t: int,
     ):
         self.pairs = list(pairs)
         self.machines = machines
@@ -129,15 +132,23 @@ def collate(samples: list[Sample]) -> Batch:
 
 
 def loader(
-    dataset: Dataset, batch_size: int, *, shuffle: bool = False,
-    seed: int | None = None, num_workers: int = 0,
+    dataset: Dataset,
+    batch_size: int,
+    *,
+    shuffle: bool = False,
+    seed: int | None = None,
+    num_workers: int = 0,
 ) -> DataLoader:
     generator = None
     if shuffle:
         generator = torch.Generator()
         generator.manual_seed(0 if seed is None else seed)
     return DataLoader(
-        dataset, batch_size=batch_size, shuffle=shuffle, generator=generator,
-        collate_fn=collate, num_workers=num_workers,
+        dataset,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        generator=generator,
+        collate_fn=collate,
+        num_workers=num_workers,
         persistent_workers=num_workers > 0,
     )

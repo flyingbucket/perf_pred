@@ -38,9 +38,7 @@ def _forward(model, aux, batch, mode: str) -> Prediction:
             probes = None
         elif mode == "uniform":
             n = probes.shape[1]
-            weights = torch.full(
-                (batch.x.shape[0], n), 1.0 / n, device=batch.x.device
-            )
+            weights = torch.full((batch.x.shape[0], n), 1.0 / n, device=batch.x.device)
         else:
             weights = aux(batch.x, probes)[0]
     dr = model(batch.x, batch.src_static, batch.dst_static, probes, weights)

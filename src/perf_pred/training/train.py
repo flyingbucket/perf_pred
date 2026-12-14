@@ -13,7 +13,8 @@ from perf_pred.training.run import run
 
 def _override_epochs(loaded, value: int) -> None:
     changes = {
-        f.name: value for f in dataclasses.fields(loaded.pipeline)
+        f.name: value
+        for f in dataclasses.fields(loaded.pipeline)
         if f.name == "epochs" or f.name.endswith("_epochs")
     }
     if changes:
@@ -45,7 +46,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.epochs is not None:
         _override_epochs(loaded, args.epochs)
     run_dir = run(cfg, loaded)
-    print(json.dumps({"run_dir": str(run_dir), "metrics": str(run_dir / "metrics.csv")}))
+    print(
+        json.dumps({"run_dir": str(run_dir), "metrics": str(run_dir / "metrics.csv")})
+    )
 
 
 if __name__ == "__main__":

@@ -39,9 +39,7 @@ def _mode(value: Any) -> str:
 
 def _phase_match(name: str, value: Any) -> str:
     if value not in PHASE_MODES:
-        raise ValueError(
-            f"{name} must be one of {list(PHASE_MODES)}, got {value!r}"
-        )
+        raise ValueError(f"{name} must be one of {list(PHASE_MODES)}, got {value!r}")
     return value
 
 
@@ -63,9 +61,7 @@ def _machine(name: str, value: Any) -> str:
     return value
 
 
-def _pair(
-    raw: Mapping[str, Any], phase_match: str, length_tol: float
-) -> MachinePair:
+def _pair(raw: Mapping[str, Any], phase_match: str, length_tol: float) -> MachinePair:
     unknown = sorted(set(raw) - set(PAIR_KEYS))
     if unknown:
         raise ValueError(
@@ -78,9 +74,7 @@ def _pair(
     return MachinePair(
         src=src,
         dst=dst,
-        phase_match=_phase_match(
-            "phase_match", raw.get("phase_match", phase_match)
-        ),
+        phase_match=_phase_match("phase_match", raw.get("phase_match", phase_match)),
         length_tol=_length_tol(raw.get("length_tol", length_tol)),
     )
 
@@ -99,9 +93,7 @@ def parse_pairing_cfg(mapping: Mapping[str, Any] | None) -> PairingCfg:
 
     raw_pairs = block.get("pairs", ())
     if isinstance(raw_pairs, Mapping) or not isinstance(raw_pairs, Sequence):
-        raise ValueError(
-            f"pairing.pairs must be an array of tables, got {raw_pairs!r}"
-        )
+        raise ValueError(f"pairing.pairs must be an array of tables, got {raw_pairs!r}")
     pairs: list[MachinePair] = []
     seen: set[tuple[str, str]] = set()
     for raw in raw_pairs:

@@ -6,11 +6,28 @@ import csv
 from pathlib import Path
 
 METRIC_FIELDS = (
-    "pipeline", "arm", "mode", "fold", "split", "benchmark",
-    "src_machine", "dst_machine", "src_freq", "dst_freq", "metric", "value",
+    "pipeline",
+    "arm",
+    "mode",
+    "fold",
+    "split",
+    "benchmark",
+    "src_machine",
+    "dst_machine",
+    "src_freq",
+    "dst_freq",
+    "metric",
+    "value",
 )
 HISTORY_FIELDS = (
-    "pipeline", "arm", "mode", "fold", "stage", "epoch", "train_loss", "val_loss",
+    "pipeline",
+    "arm",
+    "mode",
+    "fold",
+    "stage",
+    "epoch",
+    "train_loss",
+    "val_loss",
 )
 
 

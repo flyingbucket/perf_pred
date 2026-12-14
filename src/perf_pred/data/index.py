@@ -101,9 +101,7 @@ def scan(root: Path) -> list[ParsedFile]:
     for file in parsed:
         key = (file.machine, file.kind, file.bench, file.freq, file.phase)
         if key in seen:
-            raise ValueError(
-                f"duplicate key {key}: {seen[key].path} and {file.path}"
-            )
+            raise ValueError(f"duplicate key {key}: {seen[key].path} and {file.path}")
         seen[key] = file
 
     cpus: dict[str, set[int | None]] = {}

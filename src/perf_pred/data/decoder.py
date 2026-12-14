@@ -81,9 +81,7 @@ def _require_columns(
         )
 
 
-def decode(
-    path: Path, host: str, channels: Sequence[str], T: int
-) -> ProgressSeries:
+def decode(path: Path, host: str, channels: Sequence[str], T: int) -> ProgressSeries:
     """Decode one CSV for ``host`` using canonical channel names.
 
     ``channels`` are canonical event names.  They are sorted into the global
@@ -107,9 +105,7 @@ def decode(
         raise ShortSeries(f"{path}: {exc}") from None
 
 
-def decode_frame(
-    df: pl.DataFrame, headers: dict[str, str], T: int
-) -> ProgressSeries:
+def decode_frame(df: pl.DataFrame, headers: dict[str, str], T: int) -> ProgressSeries:
     """Decode an in-memory wide frame with the same binning as ``decode``."""
     if T <= 0:
         raise ValueError(f"T must be positive, got {T}")

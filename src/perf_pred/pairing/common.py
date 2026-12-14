@@ -41,9 +41,7 @@ def phase_combinations(
     if mode == "all":
         return sorted((s, d) for s in src for d in dst)
     if mode != "length":
-        raise ValueError(
-            f"unknown phase_match {mode!r}; use 'all' or 'length'"
-        )
+        raise ValueError(f"unknown phase_match {mode!r}; use 'all' or 'length'")
     if length_tol < 0:
         raise ValueError(f"length_tol must be non-negative, got {length_tol}")
     out: list[tuple[int, int]] = []

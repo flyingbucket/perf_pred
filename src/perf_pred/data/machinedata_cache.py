@@ -56,9 +56,7 @@ def cache_tag(
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
-def fingerprint(
-    files: Sequence[ParsedFile], extra: Sequence[Path] = ()
-) -> str:
+def fingerprint(files: Sequence[ParsedFile], extra: Sequence[Path] = ()) -> str:
     """Hash each file's path, size and mtime, then any extra file's."""
     digest = hashlib.sha1()
     for file in files:
@@ -131,7 +129,9 @@ def _sidecar(md: MachineData, meta: Mapping) -> dict:
         "machine": md.machine,
         "tag": meta.get("tag"),
         "channels": [str(name) for name in channels],
-        "bins": {str(kind): int(width) for kind, width in (meta.get("bins") or {}).items()},
+        "bins": {
+            str(kind): int(width) for kind, width in (meta.get("bins") or {}).items()
+        },
         "probe_T": int(meta.get("probe_T") or 0),
         "max_missing_frac": float(meta.get("max_missing_frac") or 0.0),
         "source": meta.get("source"),
@@ -266,9 +266,7 @@ def _flat_rows(
         return None
     return [
         (str(a), str(b), int(c), float(d), row)
-        for a, b, c, d, row in zip(
-            name, freq, phase, instructions, rates, strict=True
-        )
+        for a, b, c, d, row in zip(name, freq, phase, instructions, rates, strict=True)
     ]
 
 

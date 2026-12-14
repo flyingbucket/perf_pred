@@ -109,9 +109,7 @@ def load_machine(
     for file in files:
         key = (file.bench, file.freq, file.phase)
         if key in seen:
-            raise ValueError(
-                f"duplicate key {key}: {seen[key].path} and {file.path}"
-            )
+            raise ValueError(f"duplicate key {key}: {seen[key].path} and {file.path}")
         seen[key] = file
         try:
             series = decode(

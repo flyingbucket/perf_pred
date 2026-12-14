@@ -10,8 +10,13 @@ import torch
 from torch import Tensor
 
 from perf_pred.config import (
-    DataCfg, Reporter, RunCfg, default_stamp, run_dir as run_path,
-    write_config_snapshot, write_run_meta,
+    DataCfg,
+    Reporter,
+    RunCfg,
+    default_stamp,
+    run_dir as run_path,
+    write_config_snapshot,
+    write_run_meta,
 )
 from perf_pred.config.loader import LoadedConfig
 from perf_pred.data.machine_data import load_data
@@ -78,9 +83,12 @@ class RunContext:
 
     def env(self) -> Env:
         return Env(
-            cfg=self.cfg, machines=self.data.machines,
-            channels=self.data_cfg.channels, probes_t=self.data_cfg.bins["probe"],
-            device=self.device, history=self.reporter.history,
+            cfg=self.cfg,
+            machines=self.data.machines,
+            channels=self.data_cfg.channels,
+            probes_t=self.data_cfg.bins["probe"],
+            device=self.device,
+            history=self.reporter.history,
         )
 
     def variants(self) -> list[Any]:
@@ -108,11 +116,17 @@ class RunContext:
 
     def save(self, model, aux, name: str) -> None:
         def cpu(state):
-            return None if state is None else {k: v.detach().cpu() for k, v in state.items()}
+            return (
+                None
+                if state is None
+                else {k: v.detach().cpu() for k, v in state.items()}
+            )
 
         torch.save(
-            {"model": cpu(model.state_dict()),
-             "aux": cpu(None if aux is None else aux.state_dict())},
+            {
+                "model": cpu(model.state_dict()),
+                "aux": cpu(None if aux is None else aux.state_dict()),
+            },
             self.run_dir / "checkpoints" / f"{name}.pt",
         )
 
@@ -140,9 +154,15 @@ def run(cfg: RunCfg, loaded: LoadedConfig) -> Path:
     write_run_meta(run_dir, cfg, cfg.config_file)
     data = load_run_data(loaded.data, loaded.pairing)
     ctx = RunContext(
-        cfg=cfg, data_cfg=loaded.data, data=data, spec=spec,
-        pipeline_cfg=loaded.pipeline, stats=fit_static_stats(data.machines),
-        device=device, run_dir=run_dir, reporter=Reporter(run_dir),
+        cfg=cfg,
+        data_cfg=loaded.data,
+        data=data,
+        spec=spec,
+        pipeline_cfg=loaded.pipeline,
+        stats=fit_static_stats(data.machines),
+        device=device,
+        run_dir=run_dir,
+        reporter=Reporter(run_dir),
     )
     try:
         pipeline.run(ctx)

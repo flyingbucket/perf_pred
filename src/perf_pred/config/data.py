@@ -58,7 +58,9 @@ def _bins(value: Any) -> dict[str, int]:
     widths: dict[str, int] = {}
     for kind, width in value.items():
         if isinstance(width, bool) or not isinstance(width, int) or width <= 0:
-            raise ValueError(f"bins[{kind!r}] must be a positive integer, got {width!r}")
+            raise ValueError(
+                f"bins[{kind!r}] must be a positive integer, got {width!r}"
+            )
         widths[kind] = width
     if widths["spec"] != widths["hybrid"]:
         raise ValueError(
@@ -74,9 +76,7 @@ def _machines(value: Any) -> tuple[str, ...]:
     ordered = tuple(dict.fromkeys(str(machine) for machine in value))
     unknown = [machine for machine in ordered if machine not in MACHINES]
     if unknown:
-        raise ValueError(
-            f"unknown machine(s) {unknown}; choose from {list(MACHINES)}"
-        )
+        raise ValueError(f"unknown machine(s) {unknown}; choose from {list(MACHINES)}")
     return ordered
 
 
@@ -88,9 +88,7 @@ def _frac(value: Any) -> float:
             f"max_missing_frac must be a number in [0, 1], got {value!r}"
         ) from None
     if not 0.0 <= frac <= 1.0:
-        raise ValueError(
-            f"max_missing_frac must be in [0, 1], got {frac:g}"
-        )
+        raise ValueError(f"max_missing_frac must be in [0, 1], got {frac:g}")
     return frac
 
 

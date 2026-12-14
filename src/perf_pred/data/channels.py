@@ -62,7 +62,9 @@ class EventMap:
         for event in selected:
             if self.table[machine][event] is None:
                 available = [
-                    name for name in self.events if self.table[machine][name] is not None
+                    name
+                    for name in self.events
+                    if self.table[machine][name] is not None
                 ]
                 raise ValueError(
                     f"machine {machine!r} has no CSV column for event {event!r}; "

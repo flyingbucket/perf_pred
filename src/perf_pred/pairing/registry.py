@@ -34,8 +34,6 @@ def get_pairing(name: str) -> PairingSpec:
         ) from None
 
 
-def pair_all(
-    machines: Mapping[str, MachineData], cfg: PairingCfg
-) -> list[Pair]:
+def pair_all(machines: Mapping[str, MachineData], cfg: PairingCfg) -> list[Pair]:
     """Run the configured rule over a machine mapping."""
     return get_pairing(cfg.mode).build(PairingContext(machines, cfg))

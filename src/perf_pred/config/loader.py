@@ -123,8 +123,12 @@ def load_experiment(path: Path | str, *, validate: bool = True) -> LoadedConfig:
 
     pipeline = get_pipeline(name).parse(block)
     return LoadedConfig(
-        meta=meta, params=params, data=data, pairing=pairing,
-        pipeline=pipeline, path=path,
+        meta=meta,
+        params=params,
+        data=data,
+        pairing=pairing,
+        pipeline=pipeline,
+        path=path,
     )
 
 

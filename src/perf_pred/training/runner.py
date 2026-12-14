@@ -31,7 +31,9 @@ def resolve(name: str) -> torch.device:
     return torch.device(text)
 
 
-def demo_loss(pred_log1p: Tensor, gt_rates: Tensor, lam: float) -> tuple[Tensor, Tensor, Tensor]:
+def demo_loss(
+    pred_log1p: Tensor, gt_rates: Tensor, lam: float
+) -> tuple[Tensor, Tensor, Tensor]:
     """``L_mag + lam * L_shape``; the KL term alone is magnitude-blind."""
     r_hat = torch.expm1(pred_log1p).clamp_min(0)
     gt_log1p = torch.log1p(gt_rates).expand_as(pred_log1p)
@@ -77,9 +79,13 @@ def _optimizer(spec, model, aux, weight_decay: float, lr: float):
     no_decay = {id(p) for p in spec.no_decay(model, aux)}
     params = list(model.parameters()) + ([] if aux is None else list(aux.parameters()))
     opt = torch.optim.AdamW(
-        [{"params": [p for p in params if id(p) not in no_decay],
-          "weight_decay": weight_decay},
-         {"params": [p for p in params if id(p) in no_decay], "weight_decay": 0.0}],
+        [
+            {
+                "params": [p for p in params if id(p) not in no_decay],
+                "weight_decay": weight_decay,
+            },
+            {"params": [p for p in params if id(p) in no_decay], "weight_decay": 0.0},
+        ],
         lr=lr,
     )
     for group in opt.param_groups:
@@ -103,7 +109,10 @@ def _epoch(env, spec, model, aux, variant, data, opt) -> float:
         opt.zero_grad()
         loss.backward()
         opt.step()
-        total, seen = total + float(loss.detach()) * len(batch.pairs), seen + len(batch.pairs)
+        total, seen = (
+            total + float(loss.detach()) * len(batch.pairs),
+            seen + len(batch.pairs),
+        )
     return total / max(seen, 1)
 
 
@@ -114,7 +123,10 @@ def _val_loss(env, spec, model, aux, variant, pairs: list[Pair]) -> float:
         for batch in loader(_dataset(env, pairs), env.cfg.batch_size):
             batch = batch.to(env.device)
             loss = _loss(env, spec, model, aux, variant, batch)
-            total, seen = total + float(loss) * len(batch.pairs), seen + len(batch.pairs)
+            total, seen = (
+                total + float(loss) * len(batch.pairs),
+                seen + len(batch.pairs),
+            )
     return total / max(seen, 1)
 
 
@@ -125,16 +137,31 @@ def _state(model) -> dict | None:
 
 
 def fit(
-    env: Env, spec, model, aux, variant, pairs: list[Pair], epochs: int, *,
-    lr: float | None = None, stage: str = "fit", arm: str = "", fold: int = -1,
-    seed: int | None = None, val_pairs: list[Pair] | None = None, patience: int = 0,
+    env: Env,
+    spec,
+    model,
+    aux,
+    variant,
+    pairs: list[Pair],
+    epochs: int,
+    *,
+    lr: float | None = None,
+    stage: str = "fit",
+    arm: str = "",
+    fold: int = -1,
+    seed: int | None = None,
+    val_pairs: list[Pair] | None = None,
+    patience: int = 0,
 ) -> None:
     """Train one stage; an optional val loss drives early stopping."""
     if not pairs:
         raise ValueError(f"stage {stage!r} has an empty training set")
     data = loader(
-        _dataset(env, pairs), env.cfg.batch_size, shuffle=True,
-        seed=env.cfg.seed if seed is None else seed, num_workers=env.cfg.num_workers,
+        _dataset(env, pairs),
+        env.cfg.batch_size,
+        shuffle=True,
+        seed=env.cfg.seed if seed is None else seed,
+        num_workers=env.cfg.num_workers,
     )
     opt = _optimizer(spec, model, aux, env.cfg.weight_decay, lr or env.cfg.lr)
     best, state, wait = None, None, 0
@@ -143,14 +170,23 @@ def fit(
         for group in opt.param_groups:
             group["lr"] = group["base_lr"] * scale
         train_loss = _epoch(env, spec, model, aux, variant, data, opt)
-        val_loss = None if not val_pairs else _val_loss(
-            env, spec, model, aux, variant, val_pairs
+        val_loss = (
+            None
+            if not val_pairs
+            else _val_loss(env, spec, model, aux, variant, val_pairs)
         )
-        env.history({
-            "pipeline": env.cfg.pipeline, "arm": arm, "mode": variant.name,
-            "fold": fold, "stage": stage, "epoch": epoch,
-            "train_loss": train_loss, "val_loss": val_loss,
-        })
+        env.history(
+            {
+                "pipeline": env.cfg.pipeline,
+                "arm": arm,
+                "mode": variant.name,
+                "fold": fold,
+                "stage": stage,
+                "epoch": epoch,
+                "train_loss": train_loss,
+                "val_loss": val_loss,
+            }
+        )
         if val_loss is None:
             continue
         if best is None or val_loss < best:
@@ -167,18 +203,32 @@ def fit(
 
 def _rows(env, pair, pred: Pred, mode, split, arm, fold) -> list[dict]:
     base = {
-        "pipeline": env.cfg.pipeline, "arm": arm, "mode": mode, "fold": fold,
-        "split": split, "benchmark": pair.bench_name,
-        "src_machine": pair.src_machine, "dst_machine": pair.dst_machine,
-        "src_freq": pair.src_freq_float, "dst_freq": pair.dst_freq_float,
+        "pipeline": env.cfg.pipeline,
+        "arm": arm,
+        "mode": mode,
+        "fold": fold,
+        "split": split,
+        "benchmark": pair.bench_name,
+        "src_machine": pair.src_machine,
+        "dst_machine": pair.dst_machine,
+        "src_freq": pair.src_freq_float,
+        "dst_freq": pair.dst_freq_float,
     }
     scores = metrics(pred, Pred(rates=pair.dst_rate))
     return [{**base, "metric": k, "value": v} for k, v in scores.items()]
 
 
 def evaluate(
-    env: Env, spec, model, aux, variant, pairs: list[Pair], *,
-    split: str, arm: str = "", fold: int = -1,
+    env: Env,
+    spec,
+    model,
+    aux,
+    variant,
+    pairs: list[Pair],
+    *,
+    split: str,
+    arm: str = "",
+    fold: int = -1,
 ) -> list[dict]:
     """Per-pair metric rows for one variant on ``pairs``."""
     if not pairs:
@@ -191,13 +241,21 @@ def evaluate(
             pred, _ = spec.forward(model, aux, batch, variant.probes)
             rates = torch.expm1(pred).clamp_min(0).float().cpu().numpy()
             for i, pair in enumerate(batch.pairs):
-                rows += _rows(env, pair, Pred(rates=rates[i]), variant.name, split, arm, fold)
+                rows += _rows(
+                    env, pair, Pred(rates=rates[i]), variant.name, split, arm, fold
+                )
     return rows
 
 
 def baseline(
-    env: Env, name: str, train_pairs: list[Pair], pairs: list[Pair], *,
-    split: str, arm: str = "", fold: int = -1,
+    env: Env,
+    name: str,
+    train_pairs: list[Pair],
+    pairs: list[Pair],
+    *,
+    split: str,
+    arm: str = "",
+    fold: int = -1,
 ) -> list[dict]:
     """Score ``identity`` or an ``affine`` model fitted on ``train_pairs``."""
     if name == "identity":

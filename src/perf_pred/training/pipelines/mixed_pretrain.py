@@ -53,29 +53,57 @@ def run(ctx) -> None:
                 model, aux = ctx.build(variant)
                 if arm == "pretrain" and pretrain:
                     runner.fit(
-                        env, ctx.spec, model, aux, variant, pretrain,
-                        cfg.pretrain_epochs, lr=cfg.lr, stage="pretrain",
-                        arm=arm, fold=fold,
+                        env,
+                        ctx.spec,
+                        model,
+                        aux,
+                        variant,
+                        pretrain,
+                        cfg.pretrain_epochs,
+                        lr=cfg.lr,
+                        stage="pretrain",
+                        arm=arm,
+                        fold=fold,
                     )
                 runner.fit(
-                    env, ctx.spec, model, aux, variant, fit_target,
-                    cfg.finetune_epochs, lr=cfg.finetune_lr, stage="finetune",
-                    arm=arm, fold=fold,
+                    env,
+                    ctx.spec,
+                    model,
+                    aux,
+                    variant,
+                    fit_target,
+                    cfg.finetune_epochs,
+                    lr=cfg.finetune_lr,
+                    stage="finetune",
+                    arm=arm,
+                    fold=fold,
                 )
                 ctx.reporter.metrics(
                     runner.evaluate(
-                        env, ctx.spec, model, aux, variant, test_target,
-                        split="test", arm=arm, fold=fold,
+                        env,
+                        ctx.spec,
+                        model,
+                        aux,
+                        variant,
+                        test_target,
+                        split="test",
+                        arm=arm,
+                        fold=fold,
                     )
                 )
                 ctx.save(
-                    model, aux,
+                    model,
+                    aux,
                     f"{ctx.cfg.pipeline}_{arm}_{variant.name}_{fold}",
                 )
         for name in ctx.spec.baselines:
             ctx.reporter.metrics(
                 runner.baseline(
-                    env, name, fit_target, test_target,
-                    split="test", fold=fold,
+                    env,
+                    name,
+                    fit_target,
+                    test_target,
+                    split="test",
+                    fold=fold,
                 )
             )

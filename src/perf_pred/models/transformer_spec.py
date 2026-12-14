@@ -35,15 +35,11 @@ def _build(cfg: Any, variant: Variant, channels: int) -> ProgressTransformer:
 
 def _forward(model, aux, batch, mode: str) -> Prediction:
     probes = (
-        torch.cat([batch.src_probe, batch.dst_probe], dim=1)
-        if mode != "off"
-        else None
+        torch.cat([batch.src_probe, batch.dst_probe], dim=1) if mode != "off" else None
     )
     if probes is not None and probes.shape[1] == 0:
         probes = None
-    dr, attn = model(
-        batch.x, batch.src_static, batch.dst_static, probes, mode=mode
-    )
+    dr, attn = model(batch.x, batch.src_static, batch.dst_static, probes, mode=mode)
     return transformer_reconstruct(batch.x, dr), attn
 
 
