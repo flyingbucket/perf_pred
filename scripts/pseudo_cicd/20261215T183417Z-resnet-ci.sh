@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run the test suite and one-epoch ResNet x86 smoke test from a pinned commit.
-# Inputs: shared project data and Python environment. Outputs: CI logs and experiment files.
+# Run the full test suite and ResNet x86 smoke test in an isolated checkout.
+# Inputs: origin-verified commit and bundle, shared data and Python environment.
+# Outputs: CI logs and experiment files. The main checkout is read-only to this task.
 set -Eeuo pipefail
 
 if (( $# < 6 || $# > 7 )); then
@@ -31,12 +32,16 @@ printf 'started_utc\t%s\nrun_id\t%s\nexpected_sha\t%s\nbranch\t%s\n' \
     "$(date -u +%FT%TZ)" "$run_id" "$sha" "$branch" >"$status"
 
 checkout=$(git rev-parse --show-toplevel)
-[[ $(pwd -P) == "$checkout" && "$checkout" == "$remote_root/.cicd-worktrees/$run_id" ]]
+[[ $(pwd -P) == "$checkout" && "$checkout" == "$logs/worktree" ]] || {
+    printf 'Expected worktree at %s/worktree, got %s\n' "$logs" "$checkout" >&2
+    exit 2
+}
 {
     fetch_source=$remote
     if [[ -n $bundle ]]; then
         # The launcher verifies the bundle against the branch published to origin.
         [[ $bundle == "$logs/origin.bundle" && -r $bundle ]]
+        [[ $(git bundle list-heads "$bundle" "refs/heads/$branch") == "$sha refs/heads/$branch" ]]
         git bundle verify "$bundle"
         fetch_source=$bundle
     fi
@@ -48,6 +53,7 @@ checkout=$(git rev-parse --show-toplevel)
     git status --short --branch
 } >"$logs/git.log" 2>&1
 printf 'actual_sha\t%s\nworktree\t%s\n' "$(git rev-parse HEAD)" "$checkout" >>"$status"
+printf 'main_checkout_sha\t%s\n' "$(git -C "$remote_root" rev-parse HEAD)" >>"$status"
 
 python="$remote_root/.venv/bin/python"
 config=configs/resnet-film/cross_machine_x86.toml
