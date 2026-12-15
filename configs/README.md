@@ -2,15 +2,32 @@
 
 One TOML per run, hand-written for tuning. Top-level keys:
 
-- `model`: model family, e.g. `transformer` or `cnn-film`
-- `pipeline`: training strategy for that model, e.g. `staged_cv` or `single_loop`
 - `slug`: short hypothesis label, lowercase and hyphenated
 - `description`: free text
 
 The remaining blocks:
 
-- `[params]`: hyperparameters, mapped onto `RunCfg` in
-  `src/perf_pred/config/run_cfg.py`. Unknown keys fail before training starts.
+- `[training]`: pipeline name and shared training settings such as
+  `device`, `batch_size` and `lr`. Put stage-specific settings under
+  `[training.<pipeline>]`.
+- `[[model]]`: one complete model configuration. Each entry has a
+  `variant_name`, a `backbone` table and a `ranker` table. Select entries by
+  name in `training.modes`, or omit `modes` to run the array in order.
+  Names appear in metrics, history and checkpoint filenames. A run compares
+  variants of one backbone family.
+- `model.backbone`: model family in `name` and backbone hyperparameters.
+  For ResNet-FiLM, `aux_loss = true` penalizes embedding cosine similarity
+  above `cosine_margin` for different destination probes recorded at the
+  same frequency. The loss is multiplied by `aux_coef` and applies only
+  in the ResNet `ranker` mode.
+- `model.ranker`: ranker settings. `mode` selects the built-in behavior such
+  as `scratch`, `uniform`, or `ranker`. It defaults to `variant_name`.
+  ResNet-FiLM supports `input_mode`
+  values `raw`, `normalized`, `concat` and `linear`. The normalized branch
+  excludes cycles and centers each channel and bin across destination probe
+  programs, weighting programs equally across their available frequencies.
+  `concat` appends those centered channels to the raw channels. `linear`
+  applies an identity-initialized, shape-preserving 1×1 convolution.
 - `[data]`: `DataCfg`. It owns `machines`, `channels`, `bins` and
   `max_missing_frac`; `bins` is the only source of the spec/hybrid/probe
   widths. Set `probe_names = ["chase_dram", "tt_chained"]` to load only
@@ -18,8 +35,26 @@ The remaining blocks:
   an empty probe library.
 - `[pairing]`: `PairingCfg`. An inline array of `{ src, dst }` tables picks
   machine directions for pipelines that use a single pair list.
-- `[pipelines.<name>]`: the config table of the selected pipeline. Its name
-  must match the top-level `pipeline`.
+
+Existing files using top-level `model`, `pipeline`, `[params]` and
+`[pipelines.<name>]` remain readable, as do the earlier grouped files
+with shared `[model.backbone]` and `[model.ranker]` tables.
+
+```toml
+[training]
+pipeline = "cross_machine"
+modes = ["uniform", "ranker-concat"]
+
+[[model]]
+variant_name = "uniform"
+backbone = { name = "resnet-film", aux_loss = false }
+ranker = { mode = "uniform", input_mode = "raw" }
+
+[[model]]
+variant_name = "ranker-concat"
+backbone = { name = "resnet-film", aux_loss = true, aux_coef = 0.05, cosine_margin = 0.2 }
+ranker = { mode = "ranker", input_mode = "concat" }
+```
 
 Declared `(model, pipeline)` pairs:
 
@@ -33,7 +68,7 @@ A model rejects any pipeline outside its allowed set before training starts.
 
 For `cross_machine`, write the directed `{ src, dst }` entries in
 `pretrain_pairs`, optional `finetune_pairs`, and `test_pairs` under
-`[pipelines.cross_machine]`. The lists inherit the match settings in
+`[training.cross_machine]`. The lists inherit the match settings in
 `[pairing]`. A direction can appear in both training stages with the same
 match settings. Test directions must be separate from both training stages.
 Every listed direction must yield samples. Hardware normalization uses the

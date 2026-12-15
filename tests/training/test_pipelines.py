@@ -12,7 +12,7 @@ import pytest
 import torch
 import perf_pred.training.run as training_run
 
-from perf_pred.config import load_experiment
+from perf_pred.config import build_cfg, load_experiment
 from perf_pred.data.schemas import MachineData, ProbeLibrary, ProgressSeries
 from perf_pred.models.registry import get_model
 from perf_pred.models.static import fit_static_stats
@@ -39,12 +39,9 @@ def _series(seed: int, width: int) -> ProgressSeries:
 
 def _machine(name: str, seed: int) -> MachineData:
     data = {
-        bench: {"3.0GHz": {0: _series(seed + i, T)}}
-        for i, bench in enumerate(BENCHES)
+        bench: {"3.0GHz": {0: _series(seed + i, T)}} for i, bench in enumerate(BENCHES)
     }
-    library = {
-        f"p{i}": {"3.0GHz": {0: _series(seed + 100 + i, TP)}} for i in range(2)
-    }
+    library = {f"p{i}": {"3.0GHz": {0: _series(seed + 100 + i, TP)}} for i in range(2)}
     return MachineData(
         machine=name,
         data=data,
@@ -114,9 +111,12 @@ def test_staged_cv_writes_metric_and_history_rows(tmp_path):
     staged_cv.run(ctx)
     ctx.reporter.close()
     rows = _rows(tmp_path)
-    assert rows and {"log1p_rmse", "log1p_rmse_per_ch", "total_rate_logratio", "shape_kl"} <= {
-        r["metric"] for r in rows
-    }
+    assert rows and {
+        "log1p_rmse",
+        "log1p_rmse_per_ch",
+        "total_rate_logratio",
+        "shape_kl",
+    } <= {r["metric"] for r in rows}
     assert {r["split"] for r in rows} == {"test"}
     assert _rows(tmp_path, "history.csv")
 
@@ -131,7 +131,9 @@ def test_staged_cv_ranker_trains_aux_path(tmp_path):
 
 def test_single_loop_writes_test_rows(tmp_path):
     ctx = _context(tmp_path)
-    ctx.pipeline_cfg = single_loop.Cfg(epochs=1, patience=1, val_frac=0.2, test_frac=0.2)
+    ctx.pipeline_cfg = single_loop.Cfg(
+        epochs=1, patience=1, val_frac=0.2, test_frac=0.2
+    )
     single_loop.run(ctx)
     ctx.reporter.close()
     rows = _rows(tmp_path)
@@ -205,6 +207,53 @@ def test_cross_machine_x86_uses_explicit_stages(tmp_path, monkeypatch):
     assert evaluated == [
         {(desktop, "magi_tp"), (server, "magi_tp"), ("magi_desktop", "magi_tp")}
     ]
+
+
+def test_cross_machine_runs_named_models_with_shared_baselines(tmp_path, monkeypatch):
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "configs/resnet-film/cross_machine_x86.toml"
+    )
+    loaded = load_experiment(path)
+    ctx = _context(tmp_path, model="resnet-film")
+    configured = build_cfg(RunCfg, loaded.params)
+    ctx.cfg.modes = (*configured.modes, "uniform")
+    ctx.cfg.model_variants = configured.model_variants
+    ctx.cfg.explicit_model_variants = configured.explicit_model_variants
+    ctx.cfg.pipeline = "cross_machine"
+    ctx.pipeline_cfg = cross_machine.Cfg(
+        pretrain_pairs=(MachinePair("m_a", "m_b"),),
+        test_pairs=(MachinePair("m_b", "m_a"),),
+        epochs=1,
+    )
+    trained = []
+
+    def fit(env, spec, model, aux, variant, pairs, epochs, **kwargs):
+        trained.append(
+            (
+                variant.name,
+                variant.probes,
+                aux.input_mode if aux else None,
+                env.cfg.ranker_aux_loss,
+            )
+        )
+
+    monkeypatch.setattr(cross_machine.runner, "fit", fit)
+    cross_machine.run(ctx)
+    ctx.reporter.close()
+
+    assert trained == [
+        ("scratch", "off", None, False),
+        ("uniform", "uniform", "raw", False),
+        ("ranker-raw", "ranker", "raw", False),
+        ("ranker-concat", "ranker", "concat", False),
+        ("ranker-concat-cosine", "ranker", "concat", True),
+    ]
+    names = {name for name, *_ in trained}
+    assert {f"cross_machine_{name}.pt" for name in names} == {
+        file.name for file in (tmp_path / "checkpoints").iterdir()
+    }
+    assert names <= {row["mode"] for row in _rows(tmp_path)}
 
 
 def test_resnet_cross_machine_excludes_test_only_machine_from_stats(

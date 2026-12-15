@@ -33,6 +33,8 @@ def main(argv: list[str] | None = None) -> None:
 
     loaded = load_experiment(args.config)
     cfg = build_cfg(RunCfg, loaded.params)
+    if cfg.explicit_model_variants and args.model not in (None, loaded.meta["model"]):
+        ap.error("--model cannot change the backbone family declared in [[model]]")
     cfg.model, cfg.slug = str(loaded.meta["model"]), str(loaded.meta["slug"])
     cfg.pipeline, cfg.config_file = str(loaded.meta["pipeline"]), args.config
     for name in ("model", "pipeline", "slug", "stamp", "run_root", "device"):

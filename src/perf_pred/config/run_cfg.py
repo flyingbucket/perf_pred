@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-
+from typing import Any
 
 RANKER_INPUT_MODES = ("raw", "normalized", "concat", "linear")
+
+
+@dataclass(frozen=True)
+class ModelVariantCfg:
+    mode: str
+    params: dict[str, Any]
 
 
 @dataclass
@@ -44,6 +50,8 @@ class RunCfg:
     ranker_input_mode: str = "raw"
     ranker_aux_loss: bool = False
     ranker_cosine_margin: float = 0.2
+    model_variants: dict[str, ModelVariantCfg] = field(default_factory=dict)
+    explicit_model_variants: bool = False
 
     def __post_init__(self) -> None:
         if self.ranker_input_mode not in RANKER_INPUT_MODES:

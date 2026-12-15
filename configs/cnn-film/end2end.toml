@@ -1,11 +1,10 @@
 # End-to-end ranker + FiLM-CNN on the two magi machines.
 # Run: .venv/bin/python -m perf_pred.training.train --config configs/cnn-film/end2end.toml
-model = "cnn-film"
-pipeline = "staged_cv"
 slug = "end2end"
 description = "staged benchmark CV for the FiLM-CNN translator plus probe ranker"
 
-[params]
+[training]
+pipeline = "staged_cv"
 device = "cuda"
 num_workers = 0
 threads = 1
@@ -16,7 +15,21 @@ lam = 0.1
 seed = 42
 modes = ["scratch", "uniform", "ranker"]
 warmup_epochs = 2
-aux_coef = 0.1
+
+[[model]]
+variant_name = "scratch"
+backbone = { name = "cnn-film" }
+ranker = { mode = "scratch", aux_coef = 0.1 }
+
+[[model]]
+variant_name = "uniform"
+backbone = { name = "cnn-film" }
+ranker = { mode = "uniform", aux_coef = 0.1 }
+
+[[model]]
+variant_name = "ranker"
+backbone = { name = "cnn-film" }
+ranker = { mode = "ranker", aux_coef = 0.1 }
 
 [data]
 machines = ["magi_tp", "magi_desktop"]
@@ -38,6 +51,6 @@ pairs = [
     { src = "magi_desktop", dst = "magi_tp" },
 ]
 
-[pipelines.staged_cv]
+[training.staged_cv]
 folds = 4
 epochs = 150

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,7 @@ from perf_pred.data.machine_data import load_data
 from perf_pred.data.schemas import MachineData, Pair
 from perf_pred.models.registry import ModelSpec, get_model
 from perf_pred.models.static import fit_static_stats
+from perf_pred.models.variants import Variant
 from perf_pred.pairing import PairingCfg, pair_all
 from perf_pred.training import runner
 from perf_pred.training.pipelines import get_pipeline
@@ -72,6 +73,35 @@ def load_run_data(
     return RunData(machines=machines, pairs=pairs)
 
 
+def _variants(cfg: RunCfg, spec: ModelSpec) -> list[Variant]:
+    available = {
+        name: variant for name, variant in spec.variants.items() if variant.trainable
+    }
+    if cfg.explicit_model_variants:
+        available.clear()
+    for name, settings in cfg.model_variants.items():
+        if name in spec.variants and (
+            not cfg.explicit_model_variants or settings.mode != name
+        ):
+            raise ValueError(f"model variant {name!r} conflicts with a built-in mode")
+        if settings.mode not in spec.trained_variants:
+            raise ValueError(
+                f"unknown base mode {settings.mode!r} for model variant {name!r}"
+            )
+        available[name] = replace(spec.variants[settings.mode], name=name)
+
+    variants = []
+    default_modes = available if cfg.explicit_model_variants else spec.trained_variants
+    for name in dict.fromkeys(cfg.modes or default_modes):
+        if name not in available:
+            raise ValueError(
+                f"mode {name!r} is not a trainable variant of {spec.name!r}; "
+                f"choose from {sorted(available)}"
+            )
+        variants.append(available[name])
+    return variants
+
+
 @dataclass
 class RunContext:
     cfg: RunCfg
@@ -84,9 +114,15 @@ class RunContext:
     run_dir: Path
     reporter: Reporter
 
-    def env(self) -> Env:
+    def _variant_cfg(self, variant: Variant) -> RunCfg:
+        settings = self.cfg.model_variants.get(variant.name)
+        return (
+            replace(self.cfg, **settings.params) if settings is not None else self.cfg
+        )
+
+    def env(self, variant: Variant | None = None) -> Env:
         return Env(
-            cfg=self.cfg,
+            cfg=self._variant_cfg(variant) if variant is not None else self.cfg,
             machines=self.data.machines,
             channels=self.data_cfg.channels,
             probes_t=self.data_cfg.bins["probe"],
@@ -95,33 +131,24 @@ class RunContext:
             target_probe_library=self.spec.target_probe_library,
         )
 
-    def variants(self) -> list[Any]:
-        out = []
-        for name in tuple(self.cfg.modes or self.spec.trained_variants):
-            variant = self.spec.variants.get(name)
-            if variant is None or not variant.trainable:
-                raise ValueError(
-                    f"mode {name!r} is not a trainable variant of "
-                    f"{self.spec.name!r}; choose from "
-                    f"{sorted(self.spec.trained_variants)}"
-                )
-            out.append(variant)
-        return out
+    def variants(self) -> list[Variant]:
+        return _variants(self.cfg, self.spec)
 
-    def build(self, variant) -> tuple[Any, Any | None]:
+    def build(self, variant: Variant) -> tuple[Any, Any | None]:
+        cfg = self._variant_cfg(variant)
         channels = len(self.data_cfg.channels)
-        model = self.spec.build(self.cfg, variant, channels)
+        model = self.spec.build(cfg, variant, channels)
         self.spec.attach_static(model, self.stats)
         if self.spec.target_probe_library:
             aux = self.spec.build_aux(
-                self.cfg,
+                cfg,
                 variant,
                 self._n_probes(),
                 channels,
                 channel_names=self.data_cfg.channels,
             )
         else:
-            aux = self.spec.build_aux(self.cfg, variant, self._n_probes(), channels)
+            aux = self.spec.build_aux(cfg, variant, self._n_probes(), channels)
         model.to(self.device)
         if aux is not None:
             aux.to(self.device)
@@ -158,6 +185,7 @@ def run(cfg: RunCfg, loaded: LoadedConfig) -> Path:
             f"allowed: {sorted(spec.allowed_pipelines)}"
         )
     cfg.pipeline = pipeline.name
+    _variants(cfg, spec)
     device = runner.resolve(cfg.device)
     torch.set_num_threads(cfg.threads)
     torch.use_deterministic_algorithms(cfg.deterministic)

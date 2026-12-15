@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from perf_pred.config import DataCfg, load_run_config, parse_data_cfg
+from perf_pred.config import (
+    DataCfg,
+    RunCfg,
+    load_experiment,
+    load_run_config,
+    parse_data_cfg,
+)
 from perf_pred.config.loader import build_cfg
 
 TOML = """\
@@ -71,3 +77,38 @@ def test_build_cfg_rejects_unknown_keys(tmp_path):
     assert build_cfg(Cfg, {"lr": 0.2}) == Cfg(0.2)
     with pytest.raises(ValueError, match="unknown config key"):
         build_cfg(Cfg, {"lrr": 0.2})
+
+
+def test_model_array_loads_independent_ranker_and_backbone_options(tmp_path):
+    reference = (
+        Path(__file__).resolve().parents[2]
+        / "configs/resnet-film/cross_machine_x86.toml"
+    )
+    text = reference.read_text()
+    path = _write(tmp_path, text)
+    loaded = load_experiment(path)
+    cfg = build_cfg(RunCfg, loaded.params)
+    assert loaded.meta["model"] == "resnet-film"
+    assert loaded.meta["pipeline"] == "cross_machine"
+    assert loaded.pipeline.finetune_epochs == 20
+    assert cfg.batch_size == 1
+    assert cfg.explicit_model_variants
+    assert cfg.model_variants["uniform"].params["ranker_input_mode"] == "raw"
+    assert cfg.model_variants["ranker-concat"].params["ranker_input_mode"] == "concat"
+    assert cfg.model_variants["ranker-concat"].params["ranker_aux_loss"] is False
+    assert cfg.model_variants["ranker-concat-cosine"].params == {
+        "ranker_input_mode": "concat",
+        "ranker_aux_loss": True,
+        "ranker_cosine_margin": 0.2,
+        "aux_coef": 0.1,
+    }
+    assert load_run_config(path) == (loaded.meta, loaded.params)
+
+    with pytest.raises(ValueError, match="input_mode"):
+        load_experiment(_write(tmp_path, text.replace('"concat"', '"unknown"')))
+
+    duplicate = text.replace(
+        'variant_name = "ranker-concat-cosine"', 'variant_name = "ranker-concat"'
+    )
+    with pytest.raises(ValueError, match="duplicate model variant"):
+        load_experiment(_write(tmp_path, duplicate))

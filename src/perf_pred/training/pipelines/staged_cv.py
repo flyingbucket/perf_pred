@@ -22,7 +22,7 @@ def parse(block: dict) -> Cfg:
 
 def run(ctx) -> None:
     cfg: Cfg = ctx.pipeline_cfg
-    env = ctx.env()
+    baseline_env = ctx.env()
     pairs = ctx.data.pairs
     cases = folds({p.bench_name for p in pairs}, cfg.folds, ctx.cfg.seed)
     variants = ctx.variants()
@@ -30,6 +30,7 @@ def run(ctx) -> None:
         train = [p for p in pairs if p.bench_name in train_names]
         test = [p for p in pairs if p.bench_name in test_names]
         for variant in variants:
+            env = ctx.env(variant)
             model, aux = ctx.build(variant)
             runner.fit(
                 env,
@@ -58,5 +59,5 @@ def run(ctx) -> None:
             ctx.save(model, aux, f"{ctx.cfg.pipeline}_{variant.name}_{fold}")
         for name in ctx.spec.baselines:
             ctx.reporter.metrics(
-                runner.baseline(env, name, train, test, split="test", fold=fold)
+                runner.baseline(baseline_env, name, train, test, split="test", fold=fold)
             )

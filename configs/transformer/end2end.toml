@@ -1,11 +1,10 @@
 # End-to-end probe-attention transformer on the two magi machines.
 # Run: .venv/bin/python -m perf_pred.training.train --config configs/transformer/end2end.toml
-model = "transformer"
-pipeline = "staged_cv"
 slug = "end2end"
 description = "staged benchmark CV over the magi machine pair"
 
-[params]
+[training]
+pipeline = "staged_cv"
 device = "cuda"
 num_workers = 0
 threads = 1
@@ -16,15 +15,21 @@ lam = 0.1
 seed = 42
 modes = ["scratch", "uniform", "attn"]
 warmup_epochs = 2
-tokens = 256
-patch = 4
-d_model = 48
-n_heads = 4
-n_layers = 1
-dropout = 0.05
-window = 0
-stem_channels = 32
-probe_hidden = 24
+
+[[model]]
+variant_name = "scratch"
+backbone = { name = "transformer", tokens = 256, patch = 4, d_model = 48, n_heads = 4, n_layers = 1, dropout = 0.05, window = 0, stem_channels = 32, probe_hidden = 24 }
+ranker = { mode = "scratch" }
+
+[[model]]
+variant_name = "uniform"
+backbone = { name = "transformer", tokens = 256, patch = 4, d_model = 48, n_heads = 4, n_layers = 1, dropout = 0.05, window = 0, stem_channels = 32, probe_hidden = 24 }
+ranker = { mode = "uniform" }
+
+[[model]]
+variant_name = "attn"
+backbone = { name = "transformer", tokens = 256, patch = 4, d_model = 48, n_heads = 4, n_layers = 1, dropout = 0.05, window = 0, stem_channels = 32, probe_hidden = 24 }
+ranker = { mode = "attn" }
 
 [data]
 machines = ["magi_tp", "magi_desktop"]
@@ -46,6 +51,6 @@ pairs = [
     { src = "magi_desktop", dst = "magi_tp" },
 ]
 
-[pipelines.staged_cv]
+[training.staged_cv]
 folds = 4
 epochs = 150

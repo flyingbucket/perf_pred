@@ -1,9 +1,8 @@
-model = "resnet-film"
-pipeline = "cross_machine"
 slug = "arm-server-zero-shot"
 description = "Train on ARM desktop and edge, then predict the unseen ARM server."
 
-[params]
+[training]
+pipeline = "cross_machine"
 device = "cuda"
 num_workers = 0
 threads = 1
@@ -14,6 +13,21 @@ lam = 0.1
 seed = 42
 modes = ["scratch", "uniform", "ranker"]
 warmup_epochs = 2
+
+[[model]]
+variant_name = "scratch"
+backbone = { name = "resnet-film", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "scratch", input_mode = "raw" }
+
+[[model]]
+variant_name = "uniform"
+backbone = { name = "resnet-film", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "uniform", input_mode = "raw" }
+
+[[model]]
+variant_name = "ranker"
+backbone = { name = "resnet-film", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "ranker", input_mode = "raw" }
 
 [data]
 machines = ["arm_desktop", "arm_edge_heterogeneous_cpu1", "arm_server"]
@@ -31,7 +45,7 @@ mode = "directed"
 phase_match = "all"
 length_tol = 0.1
 
-[pipelines.cross_machine]
+[training.cross_machine]
 epochs = 60
 pretrain_pairs = [
     { src = "arm_desktop", dst = "arm_edge_heterogeneous_cpu1" },

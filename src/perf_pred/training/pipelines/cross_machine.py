@@ -80,12 +80,12 @@ def _select(
 
 def run(ctx) -> None:
     cfg: Cfg = ctx.pipeline_cfg
-    env = ctx.env()
     pairs = ctx.data.pairs
     pretrain = _select(pairs, cfg.pretrain_pairs, "pretrain")
     finetune = _select(pairs, cfg.finetune_pairs, "finetune")
     test = _select(pairs, cfg.test_pairs, "test")
     for variant in ctx.variants():
+        env = ctx.env(variant)
         model, aux = ctx.build(variant)
         runner.fit(
             env,
@@ -115,5 +115,6 @@ def run(ctx) -> None:
         )
         ctx.save(model, aux, f"{ctx.cfg.pipeline}_{variant.name}")
     train = _select(pairs, cfg.pretrain_pairs + cfg.finetune_pairs, "training")
+    env = ctx.env()
     for name in ctx.spec.baselines:
         ctx.reporter.metrics(runner.baseline(env, name, train, test, split="test"))
