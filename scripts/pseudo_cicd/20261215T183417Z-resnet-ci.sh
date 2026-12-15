@@ -3,8 +3,8 @@
 # Inputs: shared project data and Python environment. Outputs: CI logs and experiment files.
 set -Eeuo pipefail
 
-if (( $# != 6 )); then
-    printf 'Usage: %s REMOTE_ROOT REMOTE BRANCH SHA RUN_ID EPOCHS\n' "$0" >&2
+if (( $# < 6 || $# > 7 )); then
+    printf 'Usage: %s REMOTE_ROOT REMOTE BRANCH SHA RUN_ID EPOCHS [ORIGIN_BUNDLE]\n' "$0" >&2
     exit 2
 fi
 remote_root=$1
@@ -13,6 +13,7 @@ branch=$3
 sha=$4
 run_id=$5
 epochs=$6
+bundle=${7:-}
 [[ $remote_root = /* && $sha =~ ^[0-9a-f]{40}$ && $run_id =~ ^[a-zA-Z0-9._-]+$ &&
     $run_id != . && $run_id != .. && $epochs =~ ^[1-9][0-9]*$ ]]
 
@@ -32,9 +33,17 @@ printf 'started_utc\t%s\nrun_id\t%s\nexpected_sha\t%s\nbranch\t%s\n' \
 checkout=$(git rev-parse --show-toplevel)
 [[ $(pwd -P) == "$checkout" && "$checkout" == "$remote_root/.cicd-worktrees/$run_id" ]]
 {
-    git fetch "$remote" "refs/heads/$branch:refs/remotes/$remote/$branch"
+    fetch_source=$remote
+    if [[ -n $bundle ]]; then
+        # The launcher verifies the bundle against the branch published to origin.
+        [[ $bundle == "$logs/origin.bundle" && -r $bundle ]]
+        git bundle verify "$bundle"
+        fetch_source=$bundle
+    fi
+    printf 'Fetch source: %s\n' "$fetch_source"
+    timeout --kill-after=5s 45s git fetch "$fetch_source" "refs/heads/$branch"
     git cat-file -e "$sha^{commit}"
-    git merge-base --is-ancestor "$sha" "refs/remotes/$remote/$branch"
+    git merge-base --is-ancestor "$sha" FETCH_HEAD
     [[ $(git rev-parse HEAD) == "$sha" ]]
     git status --short --branch
 } >"$logs/git.log" 2>&1
