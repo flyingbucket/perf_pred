@@ -4,8 +4,8 @@
 # Outputs: CI logs and experiment files. The main checkout is read-only to this task.
 set -Eeuo pipefail
 
-if (( $# < 6 || $# > 7 )); then
-    printf 'Usage: %s REMOTE_ROOT REMOTE BRANCH SHA RUN_ID EPOCHS [ORIGIN_BUNDLE]\n' "$0" >&2
+if (( $# < 6 || $# > 9 )); then
+    printf 'Usage: %s REMOTE_ROOT REMOTE BRANCH SHA RUN_ID EPOCHS [ORIGIN_BUNDLE] [SMOKE_BATCH_SIZE] [CACHE_SEED]\n' "$0" >&2
     exit 2
 fi
 remote_root=$1
@@ -15,6 +15,8 @@ sha=$4
 run_id=$5
 epochs=$6
 bundle=${7:-}
+smoke_batch_size=${8:-}
+cache_seed=${9:-}
 [[ $remote_root = /* && $sha =~ ^[0-9a-f]{40}$ && $run_id =~ ^[a-zA-Z0-9._-]+$ &&
     $run_id != . && $run_id != .. && $epochs =~ ^[1-9][0-9]*$ ]]
 
@@ -65,8 +67,34 @@ experiment="$run_root/resnet-film/$run_id-x86-magi-tp-test"
 mkdir -p data "$run_root"
 ln -s "$remote_root/data/PerfCount_processed" data/PerfCount_processed
 ln -s "$remote_root/data/machines" data/machines
+if [[ -n $cache_seed ]]; then
+    [[ $cache_seed == "$remote_root/artifact_cicd/"*/worktree/data/cache && -d $cache_seed ]]
+    mkdir -p data/cache
+    cp -a "$cache_seed/." data/cache/
+    printf 'cache_seed\t%s\n' "$cache_seed" >>"$status"
+fi
 # Prioritize the detached checkout over any editable install in the shared venv.
 export PYTHONPATH="$checkout/src${PYTHONPATH:+:$PYTHONPATH}"
+if [[ -n $smoke_batch_size ]]; then
+    [[ $smoke_batch_size =~ ^[1-9][0-9]*$ ]]
+    "$python" - "$config" "$logs/smoke.toml" "$smoke_batch_size" <<'PY'
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+original, effective = map(Path, sys.argv[1:3])
+batch_size = int(sys.argv[3])
+text = original.read_text()
+before = tomllib.loads(text)
+rendered, count = re.subn(r"^batch_size\s*=\s*\d+\s*$", f"batch_size = {batch_size}", text, flags=re.M)
+before["training"]["batch_size"] = batch_size
+assert count == 1 and tomllib.loads(rendered) == before
+effective.write_text(rendered)
+PY
+    config="$logs/smoke.toml"
+    printf 'smoke_batch_size\t%s\n' "$smoke_batch_size" >>"$status"
+fi
 {
     "$python" -V
     "$python" -c 'import pathlib, perf_pred, pytest, torch, polars; assert pathlib.Path(perf_pred.__file__).resolve().is_relative_to(pathlib.Path.cwd() / "src"); print(f"pytest={pytest.__version__} torch={torch.__version__} polars={polars.__version__}")'
