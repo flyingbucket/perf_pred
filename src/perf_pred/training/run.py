@@ -153,13 +153,19 @@ def run(cfg: RunCfg, loaded: LoadedConfig) -> Path:
     write_config_snapshot(run_dir, cfg)
     write_run_meta(run_dir, cfg, cfg.config_file)
     data = load_run_data(loaded.data, loaded.pairing)
+    stats_machines = data.machines
+    if pipeline.name == "cross_machine" and loaded.pipeline.strict_holdout:
+        stats_machines = {
+            name: machine for name, machine in data.machines.items()
+            if name != loaded.pipeline.holdout_machine
+        }
     ctx = RunContext(
         cfg=cfg,
         data_cfg=loaded.data,
         data=data,
         spec=spec,
         pipeline_cfg=loaded.pipeline,
-        stats=fit_static_stats(data.machines),
+        stats=fit_static_stats(stats_machines),
         device=device,
         run_dir=run_dir,
         reporter=Reporter(run_dir),

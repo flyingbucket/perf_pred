@@ -1,0 +1,43 @@
+model = "resnet-film"
+pipeline = "cross_machine"
+slug = "arm-server-zero-shot"
+description = "Train on ARM desktop and edge, then predict the unseen ARM server."
+
+[params]
+device = "cuda"
+num_workers = 0
+threads = 1
+batch_size = 8
+lr = 3e-4
+weight_decay = 1e-2
+lam = 0.1
+seed = 42
+modes = ["scratch", "uniform", "ranker"]
+warmup_epochs = 2
+
+[data]
+machines = ["arm_desktop", "arm_edge_heterogeneous_cpu1", "arm_server"]
+channels = ["cycles", "branches", "branch_misses",
+            "l1_dcache_loads", "l1_dcache_load_misses", "dtlb_load_misses"]
+max_missing_frac = 0.1
+
+[data.bins]
+spec = 1024
+hybrid = 1024
+probe = 64
+
+[pairing]
+mode = "directed"
+phase_match = "all"
+length_tol = 0.1
+pairs = [
+    { src = "arm_desktop", dst = "arm_edge_heterogeneous_cpu1" },
+    { src = "arm_edge_heterogeneous_cpu1", dst = "arm_desktop" },
+    { src = "arm_desktop", dst = "arm_server" },
+    { src = "arm_edge_heterogeneous_cpu1", dst = "arm_server" },
+]
+
+[pipelines.cross_machine]
+holdout_machine = "arm_server"
+strict_holdout = true
+epochs = 60

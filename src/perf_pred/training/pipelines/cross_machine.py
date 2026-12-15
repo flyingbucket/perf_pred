@@ -15,6 +15,7 @@ class Cfg:
     finetune_epochs: int = 10
     lr: float | None = None
     finetune_lr: float | None = None
+    strict_holdout: bool = False
 
 
 def parse(block: dict) -> Cfg:
@@ -33,8 +34,16 @@ def run(ctx) -> None:
             f"cross_machine holdout_machine {cfg.holdout_machine!r} is not "
             f"loaded; loaded: {sorted(ctx.data.machines)}"
         )
-    train = [p for p in pairs if p.dst_machine != cfg.holdout_machine]
-    test = [p for p in pairs if p.dst_machine == cfg.holdout_machine]
+    train = [
+        p for p in pairs
+        if p.dst_machine != cfg.holdout_machine
+        and (not cfg.strict_holdout or p.src_machine != cfg.holdout_machine)
+    ]
+    test = [
+        p for p in pairs
+        if p.dst_machine == cfg.holdout_machine
+        and (not cfg.strict_holdout or p.src_machine != cfg.holdout_machine)
+    ]
     if not train:
         raise ValueError("cross_machine has no training pair outside the holdout")
     if not test:

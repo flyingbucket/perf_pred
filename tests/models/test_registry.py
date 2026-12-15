@@ -38,8 +38,8 @@ def _batch(l: int = 4, t: int = 32) -> SimpleNamespace:
     )
 
 
-def test_both_models_are_registered():
-    assert set(MODELS) == {"transformer", "cnn-film"}
+def test_models_are_registered():
+    assert set(MODELS) == {"transformer", "cnn-film", "resnet-film"}
     assert MODELS["transformer"].allowed_pipelines == frozenset(
         {"staged_cv", "cross_machine", "mixed_pretrain"}
     )
@@ -102,7 +102,11 @@ def test_attach_static_sets_the_model_buffer():
 
 
 def test_empty_probe_bank_degrades_to_no_probe_path():
-    for name, variant in (("transformer", "attn"), ("cnn-film", "ranker")):
+    for name, variant in (
+        ("transformer", "attn"),
+        ("cnn-film", "ranker"),
+        ("resnet-film", "ranker"),
+    ):
         spec = MODELS[name]
         model = spec.build(_cfg(), spec.variants[variant], C)
         aux = spec.build_aux(_cfg(), spec.variants[variant], 0, C)
@@ -110,3 +114,22 @@ def test_empty_probe_bank_degrades_to_no_probe_path():
         pr, signal = spec.forward(model, aux, batch, spec.variants[variant].probes)
         assert pr.shape == (2, C, 32)
         assert signal is None
+
+
+def test_resnet_ranker_scores_probe_pairs_per_bin_and_receives_gradients():
+    spec = get_model("resnet-film")
+    variant = spec.variants["ranker"]
+    model = spec.build(_cfg(), variant, C)
+    aux = spec.build_aux(_cfg(), variant, 8, C)
+    batch = _batch(t=35)
+    pred, weights = spec.forward(model, aux, batch, variant.probes)
+    assert torch.equal(pred, batch.x)
+    assert weights.shape == (2, 35, 4)
+    torch.testing.assert_close(weights.sum(dim=-1), torch.ones(2, 35))
+
+    # The zero-initialized head blocks backbone gradients on the first step.
+    with torch.no_grad():
+        model.rate_head.weight.fill_(0.1)
+    pred, _ = spec.forward(model, aux, batch, variant.probes)
+    pred.square().mean().backward()
+    assert aux.attention.q.weight.grad.abs().sum() > 0

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import torch
+import perf_pred.training.run as training_run
 
 from perf_pred.data.schemas import MachineData, ProbeLibrary, ProgressSeries
 from perf_pred.models.registry import get_model
@@ -138,6 +139,39 @@ def test_cross_machine_holds_out_a_destination(tmp_path):
     rows = _rows(tmp_path)
     assert rows
     assert {r["dst_machine"] for r in rows} == {"m_b"}
+
+
+def test_resnet_strict_holdout_trains_and_saves_without_holdout_stats(
+    tmp_path, monkeypatch
+):
+    machines = {name: _machine(name, seed) for name, seed in (
+        ("m_a", 1), ("m_b", 2), ("m_holdout", 100)
+    )}
+    pairing = PairingCfg(
+        mode="directed",
+        pairs=(
+            MachinePair("m_a", "m_b"),
+            MachinePair("m_a", "m_holdout"),
+            MachinePair("m_holdout", "m_b"),
+        ),
+    )
+    data = RunData(machines, pair_all(machines, pairing))
+    monkeypatch.setattr(training_run, "load_run_data", lambda *_: data)
+    cfg = _cfg("resnet-film", ("ranker",))
+    cfg.pipeline, cfg.run_root = "cross_machine", tmp_path
+    loaded = SimpleNamespace(
+        data=SimpleNamespace(channels=CHANNELS, bins={"probe": TP}),
+        pairing=pairing,
+        pipeline=cross_machine.Cfg(holdout_machine="m_holdout", strict_holdout=True, epochs=1),
+    )
+    run_dir = training_run.run(cfg, loaded)
+    assert {row["dst_machine"] for row in _rows(run_dir)} == {"m_holdout"}
+    assert [row["stage"] for row in _rows(run_dir, "history.csv")] == ["pretrain"]
+    state = torch.load(run_dir / "checkpoints" / "cross_machine_ranker.pt")
+    assert state["aux"]
+    torch.testing.assert_close(
+        state["model"]["static_norm.mean"], torch.arange(20, dtype=torch.float32) + 1.5
+    )
 
 
 def test_mixed_pretrain_reports_both_arms(tmp_path):

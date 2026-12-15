@@ -25,8 +25,14 @@ Declared `(model, pipeline)` pairs:
 |---|---|
 | `transformer` | `staged_cv`, `cross_machine`, `mixed_pretrain` |
 | `cnn-film` | `staged_cv` (default), `single_loop` |
+| `resnet-film` | `staged_cv` (default), `cross_machine` |
 
 A model rejects any pipeline outside its allowed set before training starts.
+
+`configs/resnet-film/cross_machine.toml` compares static-only (`scratch`),
+uniform probe pooling, and a per-bin probe ranker. Its `strict_holdout` setting
+excludes the held-out machine from both sides of training pairs and from the
+hardware normalization statistics. Evaluation uses its static and probe data.
 
 ```bash
 # train
