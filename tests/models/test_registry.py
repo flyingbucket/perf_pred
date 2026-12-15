@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from perf_pred.data.schemas import ProbeLibrary, ProgressSeries
@@ -147,3 +148,49 @@ def test_resnet_ranker_scores_target_probes_per_bin_and_receives_gradients():
     pred, _ = spec.forward(model, aux, batch, variant.probes)
     pred.square().mean().backward()
     assert aux.attention.q.weight.grad.abs().sum() > 0
+
+
+@pytest.mark.parametrize(
+    "mode,channels", [("raw", 3), ("normalized", 2), ("concat", 5), ("linear", 3)]
+)
+def test_resnet_ranker_input_modes(mode, channels):
+    spec = get_model("resnet-film")
+    cfg = SimpleNamespace(ranker_input_mode=mode)
+    ranker = spec.build_aux(
+        cfg,
+        spec.variants["ranker"],
+        0,
+        3,
+        channel_names=("cycles", "branches", "dtlb_load_misses"),
+    )
+    rates = torch.tensor(
+        [[[[10.0], [2.0], [4.0]], [[11.0], [4.0], [8.0]], [[12.0], [7.0], [14.0]]]]
+    )
+    actual = ranker._encoder_input(rates, [2, 1])
+    centered = rates[:, :, 1:] - torch.tensor([[[[5.0], [10.0]]]])
+    expected = {
+        "raw": rates,
+        "normalized": centered,
+        "concat": torch.cat([rates, centered], dim=2),
+        "linear": rates,
+    }
+    assert ranker.encoder.c1.in_channels == channels
+    torch.testing.assert_close(actual, expected[mode])
+    assert ranker.encoder(actual).shape == (1, 3, 32)
+
+
+def test_resnet_cosine_loss_uses_same_frequency_tokens():
+    spec = get_model("resnet-film")
+    cfg = SimpleNamespace(ranker_aux_loss=True, ranker_cosine_margin=0.2)
+    aux = spec.build_aux(cfg, spec.variants["ranker"], 0, C)
+    tokens = torch.tensor([[1.0, 0.0], [1.0, 1.0], [1.0, 0.0]], requires_grad=True)
+    signal = [(tokens, torch.tensor([3.0, 3.0, 4.0]))]
+    loss = spec.aux_loss(aux, None, signal, "ranker")
+    torch.testing.assert_close(loss, (tokens.new_tensor(0.5).sqrt() - 0.2).square())
+    loss.backward()
+    assert tokens.grad[:2].abs().sum() > 0
+    assert tokens.grad[2].abs().sum() == 0
+    assert spec.aux_loss(aux, None, signal, "uniform") is None
+    assert spec.aux_loss(aux, None, [], "ranker") is None
+    aux.use_aux_loss = False
+    assert spec.aux_loss(aux, None, signal, "ranker") is None

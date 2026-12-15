@@ -248,17 +248,22 @@ def test_resnet_cross_machine_excludes_test_only_machine_from_stats(
 def test_resnet_ranker_learns_only_from_destination_probe_recordings(tmp_path):
     ctx = _context(tmp_path, model="resnet-film", modes=("ranker",))
     ctx.cfg.threads = 1
+    ctx.cfg.ranker_input_mode = "concat"
+    ctx.cfg.ranker_aux_loss = True
     machines = ctx.data.machines
     machines["m_a"] = replace(machines["m_a"], probe_library=ProbeLibrary())
     machines["m_b"] = replace(
         machines["m_b"],
-        probe_library=ProbeLibrary({
-            "p0": {"2.0GHz": {0: _series(30, TP)}, "4.0GHz": {0: _series(31, TP)}}
-        }),
+        probe_library=ProbeLibrary(
+            {
+                "p0": {"2.0GHz": {0: _series(30, TP)}, "4.0GHz": {0: _series(31, TP)}},
+                "p1": {"4.0GHz": {0: _series(32, TP)}},
+            }
+        ),
     )
     fit_pairs = [p for p in ctx.data.pairs if p.dst_machine == "m_a"]
     probe_pairs = [p for p in ctx.data.pairs if p.dst_machine == "m_b"]
-    variant, = ctx.variants()
+    (variant,) = ctx.variants()
     model, aux = ctx.build(variant)
     initial = {key: value.clone() for key, value in aux.state_dict().items()}
 
@@ -266,19 +271,38 @@ def test_resnet_ranker_learns_only_from_destination_probe_recordings(tmp_path):
     for key, value in aux.state_dict().items():
         torch.testing.assert_close(value, initial[key], atol=0, rtol=0)
 
-    batch = next(iter(loader(runner._dataset(ctx.env(), [fit_pairs[0], probe_pairs[0]]), 2)))
+    batch = next(
+        iter(loader(runner._dataset(ctx.env(), [fit_pairs[0], probe_pairs[0]]), 2))
+    )
     assert batch.src_probe.numel() == batch.dst_probe.numel() == 0
-    assert batch.dst_libraries == (machines["m_a"].probe_library, machines["m_b"].probe_library)
+    assert batch.dst_libraries == (
+        machines["m_a"].probe_library,
+        machines["m_b"].probe_library,
+    )
     prediction, weights = ctx.spec.forward(model, aux, batch, "ranker")
-    assert weights.shape == (2, T, 2)
+    assert weights.shape == (2, T, 3)
     assert not weights[0].any()
     torch.testing.assert_close(weights[1].sum(dim=-1), torch.ones(T))
     uniform_prediction, _ = ctx.spec.forward(model, aux, batch, "uniform")
     torch.testing.assert_close(prediction[0], uniform_prediction[0])
 
+    _, signal = ctx.spec.training_forward(model, aux, batch, "ranker")
+    extra = ctx.spec.aux_loss(aux, batch, signal, "ranker")
+    assert extra is not None and extra.requires_grad
+    total = runner._loss(ctx.env(), ctx.spec, model, aux, variant, batch)
+    main = runner.demo_loss(prediction, batch.gr, ctx.cfg.lam)[0]
+    torch.testing.assert_close(total, main + ctx.cfg.aux_coef * extra)
+    aux.use_aux_loss = False
+    torch.testing.assert_close(
+        runner._loss(ctx.env(), ctx.spec, model, aux, variant, batch), main
+    )
+    aux.use_aux_loss = True
+
     runner.fit(ctx.env(), ctx.spec, model, aux, variant, probe_pairs, 1)
     assert not torch.equal(aux.query_freq.weight, initial["query_freq.weight"])
-    assert not torch.equal(aux.probe_proj.weight[:, -1], initial["probe_proj.weight"][:, -1])
+    assert not torch.equal(
+        aux.probe_proj.weight[:, -1], initial["probe_proj.weight"][:, -1]
+    )
     ctx.reporter.close()
 
 

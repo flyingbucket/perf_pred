@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+RANKER_INPUT_MODES = ("raw", "normalized", "concat", "linear")
+
+
 @dataclass
 class RunCfg:
     model: str = "transformer"
@@ -37,3 +40,20 @@ class RunCfg:
     window: int = 0
     stem_channels: int = 32
     probe_hidden: int = 24
+
+    ranker_input_mode: str = "raw"
+    ranker_aux_loss: bool = False
+    ranker_cosine_margin: float = 0.2
+
+    def __post_init__(self) -> None:
+        if self.ranker_input_mode not in RANKER_INPUT_MODES:
+            raise ValueError(f"ranker input_mode must be one of {RANKER_INPUT_MODES}")
+        if not isinstance(self.ranker_aux_loss, bool):
+            raise TypeError("ranker aux_loss must be a boolean")
+        margin = self.ranker_cosine_margin
+        if (
+            isinstance(margin, bool)
+            or not isinstance(margin, (int, float))
+            or not 0 <= margin < 1
+        ):
+            raise ValueError("ranker cosine_margin must be in [0, 1)")

@@ -34,7 +34,8 @@ class ModelSpec:
     baselines: tuple[str, ...]
     trained_variants: tuple[str, ...]
     build: Callable[[Any, Variant, int], Any]
-    build_aux: Callable[[Any, Variant, int, int], Any | None]
+    #: Destination-library builders also receive the canonical channel names.
+    build_aux: Callable[..., Any | None]
     #: ``(model, aux, batch, probe mode) -> Prediction``
     forward: Callable[..., Prediction]
     #: ``(aux, batch, signal, probe mode) -> loss | None``
@@ -45,3 +46,5 @@ class ModelSpec:
     attach_static: Callable[..., None]
     #: Provide raw destination probe libraries instead of aligned probe tensors.
     target_probe_library: bool = False
+    #: Optional training forward that supplies a different signal to aux_loss.
+    training_forward: Callable[..., tuple[Tensor, Any]] | None = None

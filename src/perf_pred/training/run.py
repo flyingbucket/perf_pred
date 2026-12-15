@@ -112,7 +112,16 @@ class RunContext:
         channels = len(self.data_cfg.channels)
         model = self.spec.build(self.cfg, variant, channels)
         self.spec.attach_static(model, self.stats)
-        aux = self.spec.build_aux(self.cfg, variant, self._n_probes(), channels)
+        if self.spec.target_probe_library:
+            aux = self.spec.build_aux(
+                self.cfg,
+                variant,
+                self._n_probes(),
+                channels,
+                channel_names=self.data_cfg.channels,
+            )
+        else:
+            aux = self.spec.build_aux(self.cfg, variant, self._n_probes(), channels)
         model.to(self.device)
         if aux is not None:
             aux.to(self.device)

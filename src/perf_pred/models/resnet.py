@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -19,23 +21,78 @@ WIDTH = 32
 class LocalProbeRanker(nn.Module):
     """Each program feature queries the target's probe recordings."""
 
-    def __init__(self, channels: int):
+    def __init__(
+        self,
+        channels: int,
+        *,
+        channel_names: Sequence[str] = (),
+        input_mode: str = "raw",
+        use_aux_loss: bool = False,
+        cosine_margin: float = 0.2,
+    ):
         super().__init__()
-        self.encoder = ProbeEncoder(channels, hidden=WIDTH, d_model=WIDTH)
+        self.input_mode = input_mode
+        self.use_aux_loss = use_aux_loss
+        self.cosine_margin = cosine_margin
+        self.center_channels = [
+            index
+            for index, name in enumerate(channel_names)
+            if name not in {"cycles", "instructions"}
+        ]
+        encoder_channels = channels
+        if input_mode in {"normalized", "concat"}:
+            if len(channel_names) != channels or not self.center_channels:
+                raise ValueError(
+                    "ranker normalization requires named non-cycle channels"
+                )
+            encoder_channels = len(self.center_channels)
+            if input_mode == "concat":
+                encoder_channels += channels
+        self.input_projection = (
+            nn.Conv1d(channels, channels, 1) if input_mode == "linear" else None
+        )
+        if self.input_projection is not None:
+            nn.init.eye_(self.input_projection.weight.squeeze(-1))
+            nn.init.zeros_(self.input_projection.bias)
+        self.encoder = ProbeEncoder(encoder_channels, hidden=WIDTH, d_model=WIDTH)
         self.probe_proj = nn.Linear(WIDTH + 1, WIDTH)
         self.query_freq = nn.Linear(2, WIDTH)
         self.attention = CrossAttention(WIDTH, n_heads=4, dropout=0.0)
 
-    def _recordings(self, library: ProbeLibrary, like: Tensor) -> tuple[Tensor, Tensor]:
-        rates, frequencies = [], []
+    def _recordings(
+        self, library: ProbeLibrary, like: Tensor
+    ) -> tuple[Tensor, Tensor, list[int]]:
+        rates, frequencies, counts = [], [], []
         for name in library.names():
-            for freq in sorted(library.frequencies(name), key=freq_ghz):
+            recorded_freqs = sorted(library.frequencies(name), key=freq_ghz)
+            counts.append(len(recorded_freqs))
+            for freq in recorded_freqs:
                 phases = library[name][freq]
                 rates.append(phases[min(phases)].rates)
                 frequencies.append(freq_ghz(freq))
-        return like.new_tensor(np.stack(rates)).unsqueeze(0), like.new_tensor(
-            frequencies
+        return (
+            like.new_tensor(np.stack(rates)).unsqueeze(0),
+            like.new_tensor(frequencies),
+            counts,
         )
+
+    def _encoder_input(self, rates: Tensor, counts: Sequence[int]) -> Tensor:
+        rates = torch.nan_to_num(rates)
+        if self.input_projection is not None:
+            return self.input_projection(rates.flatten(0, 1)).reshape_as(rates)
+        if self.input_mode == "raw":
+            return rates
+        selected = rates[:, :, self.center_channels, :]
+        # Average each program's frequencies first so each program has one vote.
+        program_means = [
+            group.mean(dim=1) for group in selected.split(tuple(counts), dim=1)
+        ]
+        centered = selected - torch.stack(program_means, dim=1).mean(
+            dim=1, keepdim=True
+        )
+        if self.input_mode == "concat":
+            return torch.cat([rates, centered], dim=2)
+        return centered
 
     def forward(
         self,
@@ -44,9 +101,11 @@ class LocalProbeRanker(nn.Module):
         pair_freqs: Tensor,
         *,
         uniform: bool,
-    ) -> tuple[Tensor | None, Tensor | None]:
+        collect_tokens: bool = False,
+    ) -> tuple[Tensor | None, Tensor | None, list[tuple[Tensor, Tensor]]]:
+        probe_tokens: list[tuple[Tensor, Tensor]] = []
         if not any(libraries):
-            return None, None
+            return None, None, probe_tokens
 
         queries = program.transpose(1, 2) + self.query_freq(pair_freqs).unsqueeze(1)
         tokens_by_library = {}
@@ -57,8 +116,10 @@ class LocalProbeRanker(nn.Module):
                 weights.append(query.new_zeros((1, query.shape[1], 0)))
                 continue
             if library not in tokens_by_library:
-                rates, frequencies = self._recordings(library, query)
-                encoded = self.encoder(torch.nan_to_num(rates))
+                rates, frequencies, counts = self._recordings(library, query)
+                encoded = self.encoder(self._encoder_input(rates, counts))
+                if collect_tokens:
+                    probe_tokens.append((encoded.squeeze(0), frequencies))
                 tokens_by_library[library] = self.probe_proj(
                     torch.cat([encoded, frequencies.view(1, -1, 1)], dim=-1)
                 )
@@ -71,11 +132,12 @@ class LocalProbeRanker(nn.Module):
 
         embedding = torch.cat(embeddings).transpose(1, 2)
         if uniform:
-            return embedding, None
+            return embedding, None, probe_tokens
         width = max(weight.shape[-1] for weight in weights)
-        return embedding, torch.cat(
+        weights = torch.cat(
             [F.pad(weight, (0, width - weight.shape[-1])) for weight in weights]
         )
+        return embedding, weights, probe_tokens
 
 
 class ResidualBlock(nn.Module):

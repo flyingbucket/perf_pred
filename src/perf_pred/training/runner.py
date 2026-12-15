@@ -101,7 +101,8 @@ def _optimizer(spec, model, aux, weight_decay: float, lr: float):
 
 
 def _loss(env, spec, model, aux, variant, batch) -> Tensor:
-    pred, signal = spec.forward(model, aux, batch, variant.probes)
+    forward = spec.training_forward or spec.forward
+    pred, signal = forward(model, aux, batch, variant.probes)
     loss = demo_loss(pred, batch.gr, env.cfg.lam)[0]
     extra = spec.aux_loss(aux, batch, signal, variant.probes)
     return loss + env.cfg.aux_coef * extra if extra is not None else loss
