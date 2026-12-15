@@ -115,6 +115,7 @@ def test_load_data_forwards_the_config_to_load_machine(monkeypatch):
         "cache_dir": cfg.cache_dir,
         "max_missing_frac": cfg.max_missing_frac,
         "machines_root": cfg.machines_root,
+        "probe_names": None,
     }
 
 
@@ -124,6 +125,28 @@ def test_load_data_names_every_channel_in_config(cfg_with_csv_root):
     phases = next(iter(bench.values()))
     series = next(iter(phases.values()))
     assert series.rates.shape[0] == len(cfg_with_csv_root.channels) == len(HEADERS)
+
+
+def test_probe_names_filter_disk_library_and_keep_recorded_frequencies(
+    cfg_with_csv_root,
+):
+    cfg = cfg_with_csv_root
+    for name, freq in (("keep", "3.0GHz"), ("keep", "4.2GHz"), ("skip", "4.2GHz")):
+        _write_csv(
+            cfg.perfcount_root
+            / "magi_tp"
+            / "probe"
+            / f"probe_{freq}"
+            / f"aligned_probe_{name}_{freq}_phase0.csv"
+        )
+    assert load_data(cfg)[0].probe_library.names() == ("keep", "skip")
+
+    cfg.probe_names = ["keep"]
+    filtered = load_data(cfg)[0]
+    assert "bench_a" in filtered.data
+    assert filtered.probe_library.names() == ("keep",)
+    assert filtered.probe_library.frequencies("keep") == ("3.0GHz", "4.2GHz")
+    assert load_data(cfg)[0].probe_library.names() == ("keep",)
 
 
 def test_load_data_skips_a_machine_without_files(cfg_with_csv_root):

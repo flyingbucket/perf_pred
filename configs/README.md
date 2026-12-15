@@ -13,7 +13,9 @@ The remaining blocks:
   `src/perf_pred/config/run_cfg.py`. Unknown keys fail before training starts.
 - `[data]`: `DataCfg`. It owns `machines`, `channels`, `bins` and
   `max_missing_frac`; `bins` is the only source of the spec/hybrid/probe
-  widths.
+  widths. Set `probe_names = ["chase_dram", "tt_chained"]` to load only
+  those probe programs, omit the key to load all probes, or use `[]` for
+  an empty probe library.
 - `[pairing]`: `PairingCfg`. An inline array of `{ src, dst }` tables picks
   machine directions for pipelines that use a single pair list.
 - `[pipelines.<name>]`: the config table of the selected pipeline. Its name

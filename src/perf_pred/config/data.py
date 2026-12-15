@@ -34,6 +34,7 @@ DATA_KEYS = (
     "machines",
     "bins",
     "max_missing_frac",
+    "probe_names",
 )
 
 
@@ -103,6 +104,7 @@ class DataCfg:
     machines: tuple[str, ...] = ()
     bins: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_BINS))
     max_missing_frac: float = 0.1
+    probe_names: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -116,6 +118,13 @@ class DataCfg:
         object.__setattr__(self, "machines", _machines(self.machines))
         object.__setattr__(self, "bins", _bins(self.bins))
         object.__setattr__(self, "max_missing_frac", _frac(self.max_missing_frac))
+        if self.probe_names is not None:
+            names = self.probe_names
+            if not isinstance(names, (list, tuple)) or any(
+                not isinstance(name, str) or not name.strip() for name in names
+            ):
+                raise ValueError("probe_names must be a list of non-empty names")
+            object.__setattr__(self, "probe_names", tuple(dict.fromkeys(names)))
 
 
 def parse_data_cfg(mapping: Mapping[str, Any] | None) -> DataCfg:

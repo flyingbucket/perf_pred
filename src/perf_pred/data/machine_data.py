@@ -53,6 +53,7 @@ def load_machine(
     cache_dir: Path,
     max_missing_frac: float = 0.1,
     machines_root: Path = MACHINES_ROOT,
+    probe_names: Sequence[str] | None = None,
 ) -> MachineData | None:
     """Load one machine, or ``None`` when no file exists or the drop limit hits.
 
@@ -70,6 +71,11 @@ def load_machine(
 
     host = host_of(machine)
     files = [file for file in scan(root) if file.machine == machine]
+    if probe_names is not None:
+        selected = set(probe_names)
+        files = [
+            file for file in files if file.kind != "probe" or file.bench in selected
+        ]
     if not files:
         return None
     seen_hosts = {file.host for file in files}
@@ -179,6 +185,7 @@ def load_data(cfg) -> list[MachineData]:
             cache_dir=cfg.cache_dir,
             max_missing_frac=cfg.max_missing_frac,
             machines_root=cfg.machines_root,
+            probe_names=getattr(cfg, "probe_names", None),
         )
         if machine_data is None:
             warnings.warn(

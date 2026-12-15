@@ -21,6 +21,8 @@ machines = ["x86_desktop_heterogeneous_cpu0", "x86_server", "magi_tp", "magi_des
 channels = ["cycles", "branches", "branch_misses",
             "l1_dcache_loads", "l1_dcache_load_misses", "dtlb_load_misses"]
 max_missing_frac = 0.1
+# Optional exact probe names. Omit to load all available probes.
+# probe_names = ["chase_dram", "tt_chained"]
 
 [data.bins]
 spec = 1024
