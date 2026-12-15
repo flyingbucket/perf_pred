@@ -7,7 +7,6 @@ description = "Pretrain on PerfCount x86, finetune toward magi_desktop, and test
 device = "cuda"
 num_workers = 0
 threads = 1
-# The x86 and Magi collections can have different probe bank sizes.
 batch_size = 1
 lr = 3e-4
 weight_decay = 1e-2

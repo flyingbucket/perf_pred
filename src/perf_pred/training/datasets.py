@@ -14,7 +14,7 @@ import torch
 from torch import Tensor
 from torch.utils.data import DataLoader, Dataset
 
-from perf_pred.data.schemas import MachineData, Pair
+from perf_pred.data.schemas import MachineData, Pair, ProbeLibrary
 from perf_pred.pairing import freq_ghz
 
 
@@ -25,6 +25,7 @@ class Sample:
     dst_static: Tensor
     src_probe: Tensor
     dst_probe: Tensor
+    dst_library: ProbeLibrary | None = None
 
 
 @dataclass
@@ -36,6 +37,7 @@ class Batch:
     dst_static: Tensor
     src_probe: Tensor
     dst_probe: Tensor
+    dst_libraries: tuple[ProbeLibrary, ...] = ()
 
     def to(self, device: torch.device) -> "Batch":
         names = ("x", "gr", "src_static", "dst_static", "src_probe", "dst_probe")
@@ -71,11 +73,15 @@ class PairDataset(Dataset):
         machines: Mapping[str, MachineData],
         channels: Sequence[str],
         probes_t: int,
+        *,
+        target_probe_library: bool = False,
     ):
         self.pairs = list(pairs)
         self.machines = machines
         self.channels = tuple(channels)
         self.probes_t = int(probes_t)
+        self.target_probe_library = target_probe_library
+        self._empty_probe = torch.empty((0, len(channels), probes_t))
         self._probes: dict[str, Tensor] = {}
 
     def __len__(self) -> int:
@@ -89,12 +95,19 @@ class PairDataset(Dataset):
 
     def __getitem__(self, i: int) -> Sample:
         pair = self.pairs[i]
+        src = self.machines[pair.src_machine]
+        dst = self.machines[pair.dst_machine]
         return Sample(
             pair=pair,
-            src_static=_t(self.machines[pair.src_machine].static),
-            dst_static=_t(self.machines[pair.dst_machine].static),
-            src_probe=self._probe(pair.src_machine),
-            dst_probe=self._probe(pair.dst_machine),
+            src_static=_t(src.static),
+            dst_static=_t(dst.static),
+            src_probe=self._empty_probe
+            if self.target_probe_library
+            else self._probe(pair.src_machine),
+            dst_probe=self._empty_probe
+            if self.target_probe_library
+            else self._probe(pair.dst_machine),
+            dst_library=dst.probe_library if self.target_probe_library else None,
         )
 
 
@@ -128,6 +141,9 @@ def collate(samples: list[Sample]) -> Batch:
         dst_static=stack([s.dst_static for s in samples]),
         src_probe=stack([s.src_probe for s in samples]),
         dst_probe=stack([s.dst_probe for s in samples]),
+        dst_libraries=tuple(
+            s.dst_library for s in samples if s.dst_library is not None
+        ),
     )
 
 

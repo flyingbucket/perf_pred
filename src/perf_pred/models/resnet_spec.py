@@ -7,15 +7,16 @@ from perf_pred.models.variants import CNN_BASELINES, CNN_TRAINED_VARIANTS, CNN_V
 
 
 def _forward(model, aux, batch, mode: str) -> Prediction:
-    delta, weights = model(
-        batch.x,
-        batch.src_static,
-        batch.dst_static,
-        batch.src_probe,
-        batch.dst_probe,
-        ranker=None if mode == "off" else aux,
-        uniform=mode == "uniform",
+    pair_freqs = batch.x.new_tensor(
+        [(pair.src_freq_float, pair.dst_freq_float) for pair in batch.pairs]
     )
+    program = model.encode_program(batch.x)
+    probe, weights = None, None
+    if mode != "off" and aux is not None:
+        probe, weights = aux(
+            program, batch.dst_libraries, pair_freqs, uniform=mode == "uniform"
+        )
+    delta = model(program, batch.src_static, batch.dst_static, pair_freqs, probe)
     return reconstruct(batch.x, delta), weights
 
 
@@ -38,4 +39,5 @@ RESNET_SPEC = ModelSpec(
     aux_loss=lambda aux, batch, signal, mode: None,
     no_decay=lambda model, aux: [],
     attach_static=_attach_static,
+    target_probe_library=True,
 )

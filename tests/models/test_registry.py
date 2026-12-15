@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import torch
 
+from perf_pred.data.schemas import ProbeLibrary, ProgressSeries
 from perf_pred.models.registry import MODELS, get_model
 from perf_pred.models.variants import CNN_VARIANTS, VARIANTS
 
@@ -28,13 +29,26 @@ def _cfg() -> SimpleNamespace:
 
 def _batch(l: int = 4, t: int = 32) -> SimpleNamespace:
     b = 2
+    dst_probe = torch.rand(b, l, C, 8)
     return SimpleNamespace(
         x=torch.randn(b, C, t),
         gr=torch.rand(b, C, t),
         src_static=torch.randn(b, 20),
         dst_static=torch.randn(b, 20),
         src_probe=torch.rand(b, l, C, 8),
-        dst_probe=torch.rand(b, l, C, 8),
+        dst_probe=dst_probe,
+        pairs=[
+            SimpleNamespace(src_freq_float=2.0, dst_freq_float=3.0) for _ in range(b)
+        ],
+        dst_libraries=tuple(
+            ProbeLibrary(
+                {
+                    f"p{i}": {"3.0GHz": {0: ProgressSeries(row.numpy())}}
+                    for i, row in enumerate(bank)
+                }
+            )
+            for bank in dst_probe
+        ),
     )
 
 
@@ -116,7 +130,7 @@ def test_empty_probe_bank_degrades_to_no_probe_path():
         assert signal is None
 
 
-def test_resnet_ranker_scores_probe_pairs_per_bin_and_receives_gradients():
+def test_resnet_ranker_scores_target_probes_per_bin_and_receives_gradients():
     spec = get_model("resnet-film")
     variant = spec.variants["ranker"]
     model = spec.build(_cfg(), variant, C)

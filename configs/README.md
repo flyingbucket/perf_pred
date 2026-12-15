@@ -39,6 +39,11 @@ match settings. Test directions must be separate from both training stages.
 Every listed direction must yield samples. Hardware normalization uses the
 machines in the two training stages.
 
+ResNet-FiLM passes both program frequencies to the static projection.
+Its ranker encodes only the destination's probe library, with one token per
+probe name and recorded frequency. It uses the lowest phase at each frequency
+and learns attention over the available frequency tokens.
+
 ```bash
 # train
 .venv/bin/python -m perf_pred.training.train --config configs/transformer/end2end.toml

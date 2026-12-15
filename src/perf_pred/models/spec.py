@@ -43,3 +43,5 @@ class ModelSpec:
     no_decay: Callable[..., list[Tensor]]
     #: ``(model, (mean, std)) -> None``; models own their static buffers.
     attach_static: Callable[..., None]
+    #: Provide raw destination probe libraries instead of aligned probe tensors.
+    target_probe_library: bool = False

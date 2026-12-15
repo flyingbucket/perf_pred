@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,6 +17,8 @@ from perf_pred.data.schemas import MachineData, ProbeLibrary, ProgressSeries
 from perf_pred.models.registry import get_model
 from perf_pred.models.static import fit_static_stats
 from perf_pred.pairing import MachinePair, PairingCfg, pair_all
+from perf_pred.training import runner
+from perf_pred.training.datasets import loader
 from perf_pred.training.pipelines import (
     cross_machine,
     mixed_pretrain,
@@ -240,6 +243,43 @@ def test_resnet_cross_machine_excludes_test_only_machine_from_stats(
     torch.testing.assert_close(
         state["model"]["static_norm.mean"], torch.arange(20, dtype=torch.float32) + 1.5
     )
+
+
+def test_resnet_ranker_learns_only_from_destination_probe_recordings(tmp_path):
+    ctx = _context(tmp_path, model="resnet-film", modes=("ranker",))
+    ctx.cfg.threads = 1
+    machines = ctx.data.machines
+    machines["m_a"] = replace(machines["m_a"], probe_library=ProbeLibrary())
+    machines["m_b"] = replace(
+        machines["m_b"],
+        probe_library=ProbeLibrary({
+            "p0": {"2.0GHz": {0: _series(30, TP)}, "4.0GHz": {0: _series(31, TP)}}
+        }),
+    )
+    fit_pairs = [p for p in ctx.data.pairs if p.dst_machine == "m_a"]
+    probe_pairs = [p for p in ctx.data.pairs if p.dst_machine == "m_b"]
+    variant, = ctx.variants()
+    model, aux = ctx.build(variant)
+    initial = {key: value.clone() for key, value in aux.state_dict().items()}
+
+    runner.fit(ctx.env(), ctx.spec, model, aux, variant, fit_pairs, 1)
+    for key, value in aux.state_dict().items():
+        torch.testing.assert_close(value, initial[key], atol=0, rtol=0)
+
+    batch = next(iter(loader(runner._dataset(ctx.env(), [fit_pairs[0], probe_pairs[0]]), 2)))
+    assert batch.src_probe.numel() == batch.dst_probe.numel() == 0
+    assert batch.dst_libraries == (machines["m_a"].probe_library, machines["m_b"].probe_library)
+    prediction, weights = ctx.spec.forward(model, aux, batch, "ranker")
+    assert weights.shape == (2, T, 2)
+    assert not weights[0].any()
+    torch.testing.assert_close(weights[1].sum(dim=-1), torch.ones(T))
+    uniform_prediction, _ = ctx.spec.forward(model, aux, batch, "uniform")
+    torch.testing.assert_close(prediction[0], uniform_prediction[0])
+
+    runner.fit(ctx.env(), ctx.spec, model, aux, variant, probe_pairs, 1)
+    assert not torch.equal(aux.query_freq.weight, initial["query_freq.weight"])
+    assert not torch.equal(aux.probe_proj.weight[:, -1], initial["probe_proj.weight"][:, -1])
+    ctx.reporter.close()
 
 
 def test_mixed_pretrain_reports_both_arms(tmp_path):

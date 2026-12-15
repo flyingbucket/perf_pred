@@ -51,7 +51,9 @@ def _check_probes(machines: dict[str, MachineData]) -> None:
             )
 
 
-def load_run_data(data_cfg: DataCfg, pairing_cfg: PairingCfg) -> RunData:
+def load_run_data(
+    data_cfg: DataCfg, pairing_cfg: PairingCfg, target_probe_library: bool = False
+) -> RunData:
     """Load every configured machine, validate probe libraries, then pair."""
     machines = {m.machine: m for m in load_data(data_cfg)}
     if not machines:
@@ -59,7 +61,8 @@ def load_run_data(data_cfg: DataCfg, pairing_cfg: PairingCfg) -> RunData:
             f"no machine loaded from {sorted(getattr(data_cfg, 'machines', ()))}; "
             "check [data].machines and the collection roots"
         )
-    _check_probes(machines)
+    if not target_probe_library:
+        _check_probes(machines)
     pairs = pair_all(machines, pairing_cfg)
     if not pairs:
         raise ValueError(
@@ -89,6 +92,7 @@ class RunContext:
             probes_t=self.data_cfg.bins["probe"],
             device=self.device,
             history=self.reporter.history,
+            target_probe_library=self.spec.target_probe_library,
         )
 
     def variants(self) -> list[Any]:
@@ -152,7 +156,7 @@ def run(cfg: RunCfg, loaded: LoadedConfig) -> Path:
     (run_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
     write_config_snapshot(run_dir, cfg)
     write_run_meta(run_dir, cfg, cfg.config_file)
-    data = load_run_data(loaded.data, loaded.pairing)
+    data = load_run_data(loaded.data, loaded.pairing, spec.target_probe_library)
     stats_machines = data.machines
     if pipeline.name == "cross_machine":
         training_machines = loaded.pipeline.training_machines

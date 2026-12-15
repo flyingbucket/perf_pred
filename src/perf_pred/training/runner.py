@@ -69,10 +69,17 @@ class Env:
     probes_t: int
     device: torch.device
     history: Callable[[dict], None]
+    target_probe_library: bool = False
 
 
 def _dataset(env: Env, pairs: list[Pair]) -> PairDataset:
-    return PairDataset(pairs, env.machines, env.channels, env.probes_t)
+    return PairDataset(
+        pairs,
+        env.machines,
+        env.channels,
+        env.probes_t,
+        target_probe_library=env.target_probe_library,
+    )
 
 
 def _optimizer(spec, model, aux, weight_decay: float, lr: float):
