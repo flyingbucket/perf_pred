@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import tomllib
 import types
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
@@ -121,7 +121,20 @@ def load_experiment(path: Path | str, *, validate: bool = True) -> LoadedConfig:
         raise ValueError(f"{path}: [pipelines.{name}] must be a table")
     from perf_pred.training.pipelines import get_pipeline
 
-    pipeline = get_pipeline(name).parse(block)
+    if name == "cross_machine":
+        from perf_pred.training.pipelines import cross_machine
+
+        pipeline = cross_machine.parse(block, pairing)
+        pairing = replace(pairing, pairs=pipeline.pairs)
+        unknown_machines = {
+            machine for pair in pairing.pairs for machine in (pair.src, pair.dst)
+        } - set(data.machines)
+        if unknown_machines:
+            raise ValueError(
+                f"{path}: cross_machine pairs use machines absent from [data]: {sorted(unknown_machines)}"
+            )
+    else:
+        pipeline = get_pipeline(name).parse(block)
     return LoadedConfig(
         meta=meta,
         params=params,

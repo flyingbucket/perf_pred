@@ -30,14 +30,14 @@ probe = 64
 mode = "directed"
 phase_match = "all"
 length_tol = 0.1
-pairs = [
+
+[pipelines.cross_machine]
+epochs = 60
+pretrain_pairs = [
     { src = "arm_desktop", dst = "arm_edge_heterogeneous_cpu1" },
     { src = "arm_edge_heterogeneous_cpu1", dst = "arm_desktop" },
+]
+test_pairs = [
     { src = "arm_desktop", dst = "arm_server" },
     { src = "arm_edge_heterogeneous_cpu1", dst = "arm_server" },
 ]
-
-[pipelines.cross_machine]
-holdout_machine = "arm_server"
-strict_holdout = true
-epochs = 60

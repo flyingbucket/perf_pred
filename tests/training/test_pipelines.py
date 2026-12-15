@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 import csv
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import torch
 import perf_pred.training.run as training_run
 
+from perf_pred.config import load_experiment
 from perf_pred.data.schemas import MachineData, ProbeLibrary, ProgressSeries
 from perf_pred.models.registry import get_model
 from perf_pred.models.static import fit_static_stats
 from perf_pred.pairing import MachinePair, PairingCfg, pair_all
-from perf_pred.training.pipelines import cross_machine, mixed_pretrain, single_loop, staged_cv
+from perf_pred.training.pipelines import (
+    cross_machine,
+    mixed_pretrain,
+    single_loop,
+    staged_cv,
+)
 from perf_pred.training.run import Reporter, RunCfg, RunContext, RunData
 
 C, T, TP = 6, 16, 8
@@ -129,24 +137,80 @@ def test_single_loop_writes_test_rows(tmp_path):
     assert history and any(h["val_loss"] for h in history)
 
 
-def test_cross_machine_holds_out_a_destination(tmp_path):
+def test_cross_machine_runs_without_a_finetune_stage(tmp_path):
     ctx = _context(tmp_path)
     ctx.pipeline_cfg = cross_machine.Cfg(
-        holdout_machine="m_b", epochs=1, finetune_epochs=1
+        pretrain_pairs=(MachinePair("m_b", "m_a"),),
+        test_pairs=(MachinePair("m_a", "m_b"),),
+        epochs=1,
     )
     cross_machine.run(ctx)
     ctx.reporter.close()
     rows = _rows(tmp_path)
     assert rows
     assert {r["dst_machine"] for r in rows} == {"m_b"}
+    assert [r["stage"] for r in _rows(tmp_path, "history.csv")] == ["pretrain"]
 
 
-def test_resnet_strict_holdout_trains_and_saves_without_holdout_stats(
+def test_cross_machine_rejects_a_test_direction_in_training():
+    direction = {"src": "magi_tp", "dst": "magi_desktop"}
+    with pytest.raises(ValueError, match="training and test pairs overlap"):
+        cross_machine.parse({"pretrain_pairs": [direction], "test_pairs": [direction]})
+
+
+def test_cross_machine_x86_uses_explicit_stages(tmp_path, monkeypatch):
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "configs/resnet-film/cross_machine_x86.toml"
+    )
+    loaded = load_experiment(path)
+    machines = {
+        name: _machine(name, seed) for seed, name in enumerate(loaded.data.machines)
+    }
+    ctx = _context(tmp_path, model="resnet-film")
+    ctx.data = RunData(machines, pair_all(machines, loaded.pairing))
+    ctx.pipeline_cfg = loaded.pipeline
+    trained, evaluated = [], []
+
+    def fit(env, spec, model, aux, variant, pairs, epochs, **kwargs):
+        trained.append(
+            (kwargs["stage"], {(pair.src_machine, pair.dst_machine) for pair in pairs})
+        )
+
+    def evaluate(env, spec, model, aux, variant, pairs, **kwargs):
+        evaluated.append({(pair.src_machine, pair.dst_machine) for pair in pairs})
+        return []
+
+    monkeypatch.setattr(cross_machine.runner, "fit", fit)
+    monkeypatch.setattr(cross_machine.runner, "evaluate", evaluate)
+    cross_machine.run(ctx)
+    ctx.reporter.close()
+
+    desktop = "x86_desktop_heterogeneous_cpu0"
+    server = "x86_server"
+    assert trained == [
+        ("pretrain", {(desktop, server), (server, desktop)}),
+        (
+            "finetune",
+            {
+                (desktop, "magi_desktop"),
+                (server, "magi_desktop"),
+                ("magi_tp", "magi_desktop"),
+            },
+        ),
+    ]
+    assert evaluated == [
+        {(desktop, "magi_tp"), (server, "magi_tp"), ("magi_desktop", "magi_tp")}
+    ]
+
+
+def test_resnet_cross_machine_excludes_test_only_machine_from_stats(
     tmp_path, monkeypatch
 ):
-    machines = {name: _machine(name, seed) for name, seed in (
-        ("m_a", 1), ("m_b", 2), ("m_holdout", 100)
-    )}
+    machines = {
+        name: _machine(name, seed)
+        for name, seed in (("m_a", 1), ("m_b", 2), ("m_holdout", 100))
+    }
     pairing = PairingCfg(
         mode="directed",
         pairs=(
@@ -162,7 +226,11 @@ def test_resnet_strict_holdout_trains_and_saves_without_holdout_stats(
     loaded = SimpleNamespace(
         data=SimpleNamespace(channels=CHANNELS, bins={"probe": TP}),
         pairing=pairing,
-        pipeline=cross_machine.Cfg(holdout_machine="m_holdout", strict_holdout=True, epochs=1),
+        pipeline=cross_machine.Cfg(
+            pretrain_pairs=(MachinePair("m_a", "m_b"),),
+            test_pairs=(MachinePair("m_a", "m_holdout"),),
+            epochs=1,
+        ),
     )
     run_dir = training_run.run(cfg, loaded)
     assert {row["dst_machine"] for row in _rows(run_dir)} == {"m_holdout"}

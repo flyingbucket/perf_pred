@@ -15,7 +15,7 @@ The remaining blocks:
   `max_missing_frac`; `bins` is the only source of the spec/hybrid/probe
   widths.
 - `[pairing]`: `PairingCfg`. An inline array of `{ src, dst }` tables picks
-  machine directions.
+  machine directions for pipelines that use a single pair list.
 - `[pipelines.<name>]`: the config table of the selected pipeline. Its name
   must match the top-level `pipeline`.
 
@@ -29,10 +29,13 @@ Declared `(model, pipeline)` pairs:
 
 A model rejects any pipeline outside its allowed set before training starts.
 
-`configs/resnet-film/cross_machine.toml` compares static-only (`scratch`),
-uniform probe pooling, and a per-bin probe ranker. Its `strict_holdout` setting
-excludes the held-out machine from both sides of training pairs and from the
-hardware normalization statistics. Evaluation uses its static and probe data.
+For `cross_machine`, write the directed `{ src, dst }` entries in
+`pretrain_pairs`, optional `finetune_pairs`, and `test_pairs` under
+`[pipelines.cross_machine]`. The lists inherit the match settings in
+`[pairing]`. A direction can appear in both training stages with the same
+match settings. Test directions must be separate from both training stages.
+Every listed direction must yield samples. Hardware normalization uses the
+machines in the two training stages.
 
 ```bash
 # train

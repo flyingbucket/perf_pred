@@ -42,12 +42,16 @@ probe = 64
 mode = "directed"
 phase_match = "all"
 length_tol = 0.1
-pairs = [
-    { src = "x86_desktop_heterogeneous_cpu0", dst = "x86_server" },
-    { src = "x86_server", dst = "x86_desktop_heterogeneous_cpu0" },
-]
 
 [pipelines.cross_machine]
-holdout_machine = "x86_server"
 epochs = 60
 finetune_epochs = 20
+pretrain_pairs = [
+    { src = "x86_server", dst = "x86_desktop_heterogeneous_cpu0" },
+]
+finetune_pairs = [
+    { src = "x86_server", dst = "x86_desktop_heterogeneous_cpu0" },
+]
+test_pairs = [
+    { src = "x86_desktop_heterogeneous_cpu0", dst = "x86_server" },
+]

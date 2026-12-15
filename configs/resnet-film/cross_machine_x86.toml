@@ -1,0 +1,51 @@
+model = "resnet-film"
+pipeline = "cross_machine"
+slug = "x86-magi-tp-test"
+description = "Pretrain on PerfCount x86, finetune toward magi_desktop, and test toward magi_tp."
+
+[params]
+device = "cuda"
+num_workers = 0
+threads = 1
+# The x86 and Magi collections can have different probe bank sizes.
+batch_size = 1
+lr = 3e-4
+weight_decay = 1e-2
+lam = 0.1
+seed = 42
+modes = ["scratch", "uniform", "ranker"]
+warmup_epochs = 2
+
+[data]
+machines = ["x86_desktop_heterogeneous_cpu0", "x86_server", "magi_tp", "magi_desktop"]
+channels = ["cycles", "branches", "branch_misses",
+            "l1_dcache_loads", "l1_dcache_load_misses", "dtlb_load_misses"]
+max_missing_frac = 0.1
+
+[data.bins]
+spec = 1024
+hybrid = 1024
+probe = 64
+
+[pairing]
+mode = "directed"
+phase_match = "all"
+length_tol = 0.1
+
+[pipelines.cross_machine]
+epochs = 60
+finetune_epochs = 20
+pretrain_pairs = [
+    { src = "x86_desktop_heterogeneous_cpu0", dst = "x86_server" },
+    { src = "x86_server", dst = "x86_desktop_heterogeneous_cpu0" },
+]
+finetune_pairs = [
+    { src = "x86_desktop_heterogeneous_cpu0", dst = "magi_desktop" },
+    { src = "x86_server", dst = "magi_desktop" },
+    { src = "magi_tp", dst = "magi_desktop" },
+]
+test_pairs = [
+    { src = "x86_desktop_heterogeneous_cpu0", dst = "magi_tp" },
+    { src = "x86_server", dst = "magi_tp" },
+    { src = "magi_desktop", dst = "magi_tp" },
+]
