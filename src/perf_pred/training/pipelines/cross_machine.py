@@ -21,6 +21,7 @@ class Cfg:
     lr: float | None = None
     finetune_lr: float | None = None
     train_pairs: tuple[MachinePair, ...] = ()
+    val_pairs: tuple[MachinePair, ...] = ()
 
     @property
     def training_pairs(self) -> tuple[MachinePair, ...]:
@@ -28,7 +29,8 @@ class Cfg:
 
     @property
     def pairs(self) -> tuple[MachinePair, ...]:
-        return tuple(dict.fromkeys(self.training_pairs + self.test_pairs))
+        pairs = self.training_pairs + self.val_pairs + self.test_pairs
+        return tuple(dict.fromkeys(pairs))
 
     @property
     def training_machines(self) -> set[str]:
@@ -43,7 +45,13 @@ def parse(block: dict, pairing: PairingCfg | None = None) -> Cfg:
     if pairing.pairs:
         raise ValueError("cross_machine expects pairs in its stage lists")
     block = dict(block)
-    for key in ("train_pairs", "pretrain_pairs", "finetune_pairs", "test_pairs"):
+    for key in (
+        "train_pairs",
+        "pretrain_pairs",
+        "finetune_pairs",
+        "val_pairs",
+        "test_pairs",
+    ):
         block[key] = parse_pairing_cfg(
             {
                 "pairs": block.pop(key, ()),
@@ -61,12 +69,18 @@ def parse(block: dict, pairing: PairingCfg | None = None) -> Cfg:
             "cross_machine requires train_pairs or pretrain_pairs, and test_pairs"
         )
     train_dirs = {(p.src, p.dst) for p in cfg.training_pairs}
+    val_dirs = {(p.src, p.dst) for p in cfg.val_pairs}
     test_dirs = {(p.src, p.dst) for p in cfg.test_pairs}
     if overlap := train_dirs & test_dirs:
         raise ValueError(
             f"cross_machine training and test pairs overlap: {sorted(overlap)}"
         )
-    if len(cfg.pairs) != len(train_dirs | test_dirs):
+    if overlap := val_dirs & (train_dirs | test_dirs):
+        raise ValueError(
+            "cross_machine validation pairs overlap with training or test: "
+            f"{sorted(overlap)}"
+        )
+    if len(cfg.pairs) != len(train_dirs | val_dirs | test_dirs):
         raise ValueError(
             "cross_machine repeated pairs must use the same pairing settings"
         )
@@ -91,6 +105,7 @@ def run(ctx) -> None:
     first_stage = "train" if cfg.train_pairs else "pretrain"
     first_pairs = _select(pairs, cfg.train_pairs or cfg.pretrain_pairs, first_stage)
     finetune = _select(pairs, cfg.finetune_pairs, "finetune")
+    val = _select(pairs, cfg.val_pairs, "validation")
     test = _select(pairs, cfg.test_pairs, "test")
     for variant in ctx.variants():
         env = ctx.env(variant)
@@ -105,6 +120,7 @@ def run(ctx) -> None:
             cfg.epochs,
             lr=cfg.lr,
             stage=first_stage,
+            val_pairs=None if finetune else val,
         )
         if finetune:
             runner.fit(
@@ -117,6 +133,7 @@ def run(ctx) -> None:
                 cfg.finetune_epochs,
                 lr=cfg.finetune_lr,
                 stage="finetune",
+                val_pairs=val,
             )
         ctx.reporter.metrics(
             runner.evaluate(env, ctx.spec, model, aux, variant, test, split="test")

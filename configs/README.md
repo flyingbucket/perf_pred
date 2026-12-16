@@ -71,7 +71,9 @@ For single-stage `cross_machine` runs, set `train_pairs`, `test_pairs` and
 `pretrain_pairs`, optional `finetune_pairs`, and `test_pairs` under
 `[training.cross_machine]`. The lists inherit the match settings in
 `[pairing]`. A direction can appear in both training stages with the same
-match settings. Test directions must be separate from both training stages.
+match settings. Optional `val_pairs` selects the checkpoint with the lowest
+validation loss in the final training stage. Validation and test directions
+must be disjoint from each other and from training.
 Every listed direction must yield samples. Hardware normalization uses the
 machines in the two training stages.
 

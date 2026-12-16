@@ -166,6 +166,45 @@ def test_cross_machine_rejects_a_test_direction_in_training():
         cross_machine.parse({"pretrain_pairs": [direction], "test_pairs": [direction]})
 
 
+@pytest.mark.parametrize("duplicate", ["train_pairs", "test_pairs"])
+def test_cross_machine_rejects_validation_overlap(duplicate):
+    cfg = {
+        "train_pairs": [{"src": "x86_server", "dst": "magi_tp"}],
+        "test_pairs": [{"src": "magi_tp", "dst": "magi_desktop"}],
+    }
+    with pytest.raises(ValueError, match="validation pairs overlap"):
+        cross_machine.parse({**cfg, "val_pairs": cfg[duplicate]})
+
+
+def test_cross_machine_two_targets_uses_validation(tmp_path):
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "configs/resnet-film/cross_machine_x86_magi_two_targets.toml"
+    )
+    loaded = load_experiment(path)
+    machines = {
+        name: _machine(name, seed) for seed, name in enumerate(loaded.data.machines)
+    }
+    ctx = _context(tmp_path, model="resnet-film")
+    ctx.data = RunData(machines, pair_all(machines, loaded.pairing))
+    ctx.pipeline_cfg = replace(loaded.pipeline, epochs=1)
+    assert len(ctx.pipeline_cfg.train_pairs) == 4
+    assert {(pair.src_machine, pair.dst_machine) for pair in ctx.data.pairs} >= {
+        ("magi_desktop", "magi_tp")
+    }
+
+    cross_machine.run(ctx)
+    ctx.reporter.close()
+
+    history = _rows(tmp_path, "history.csv")
+    assert len(history) == 1 and float(history[0]["val_loss"]) >= 0
+    rows = _rows(tmp_path)
+    assert {(r["split"], r["src_machine"], r["dst_machine"]) for r in rows} == {
+        ("test", "magi_tp", "magi_desktop")
+    }
+    assert {"scratch", "identity", "affine"} <= {r["mode"] for r in rows}
+
+
 def test_cross_machine_x86_uses_explicit_stages(tmp_path, monkeypatch):
     path = (
         Path(__file__).resolve().parents[2]
