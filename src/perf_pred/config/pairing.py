@@ -91,14 +91,15 @@ def parse_pairing_cfg(mapping: Mapping[str, Any] | None) -> PairingCfg:
     phase_match = _phase_match("phase_match", block.get("phase_match", "all"))
     length_tol = _length_tol(block.get("length_tol", 0.1))
 
+    # Invalid TOML values use ValueError throughout the pairing parser.
     raw_pairs = block.get("pairs", ())
     if isinstance(raw_pairs, Mapping) or not isinstance(raw_pairs, Sequence):
-        raise ValueError(f"pairing.pairs must be an array of tables, got {raw_pairs!r}")
+        raise ValueError(f"pairing.pairs must be an array of tables, got {raw_pairs!r}")  # noqa: TRY004
     pairs: list[MachinePair] = []
     seen: set[tuple[str, str]] = set()
     for raw in raw_pairs:
         if not isinstance(raw, Mapping):
-            raise ValueError(f"pairing.pairs entries must be tables, got {raw!r}")
+            raise ValueError(f"pairing.pairs entries must be tables, got {raw!r}")  # noqa: TRY004
         pair = _pair(raw, phase_match, length_tol)
         key = (pair.src, pair.dst)
         if key in seen:

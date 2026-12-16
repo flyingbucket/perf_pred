@@ -52,6 +52,9 @@ def static_normed(
 class StaticNorm(nn.Module):
     """Holds the run statistics; ``forward`` returns the normalized pair."""
 
+    mean: torch.Tensor
+    std: torch.Tensor
+
     def __init__(self) -> None:
         super().__init__()
         self.register_buffer("mean", torch.zeros(STATIC_DIM))

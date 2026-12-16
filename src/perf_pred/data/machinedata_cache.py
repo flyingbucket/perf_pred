@@ -61,15 +61,11 @@ def fingerprint(files: Sequence[ParsedFile], extra: Sequence[Path] = ()) -> str:
     digest = hashlib.sha1()
     for file in files:
         stat = file.path.stat()
-        digest.update(
-            f"{file.path}\x00{stat.st_size}\x00{stat.st_mtime_ns}\n".encode()
-        )
+        digest.update(f"{file.path}\x00{stat.st_size}\x00{stat.st_mtime_ns}\n".encode())
     for path in extra:
         path = Path(path)
         stat = path.stat()
-        digest.update(
-            f"{path}\x00{stat.st_size}\x00{stat.st_mtime_ns}\n".encode()
-        )
+        digest.update(f"{path}\x00{stat.st_size}\x00{stat.st_mtime_ns}\n".encode())
     return digest.hexdigest()
 
 
@@ -170,32 +166,33 @@ def save(path: Path, md: MachineData, meta: Mapping) -> None:
         [rates for *_, rates in probes], dtype=np.float32
     ).reshape(len(probes), count, probe_T)
 
-    arrays = {
-        "data_bench": np.asarray([bench for bench, *_ in rows]),
-        "data_freq": np.asarray([freq for _, freq, *_ in rows]),
-        "data_phase": np.asarray([phase for *_, phase, _, _ in rows], dtype=np.int64),
-        "data_instructions": np.asarray(
-            [instructions for *_, instructions, _ in rows], dtype=np.float64
-        ),
-        "data_rates": stacked,
-        "probe_name": np.asarray([name for name, *_ in probes]),
-        "probe_freq": np.asarray([freq for _, freq, *_ in probes]),
-        "probe_phase": np.asarray(
-            [phase for *_, phase, _, _ in probes], dtype=np.int64
-        ),
-        "probe_instructions": np.asarray(
-            [instructions for *_, instructions, _ in probes], dtype=np.float64
-        ),
-        "probe_rates": stacked_probes,
-        "static": np.asarray(md.static, dtype=np.float64),
-    }
-
     json_path = path.with_suffix(".json")
     npz_tmp = path.with_name(f"{path.name}.tmp")
     json_tmp = json_path.with_name(f"{json_path.name}.tmp")
     try:
         with npz_tmp.open("wb") as handle:
-            np.savez(handle, **arrays)
+            np.savez(
+                handle,
+                data_bench=np.asarray([bench for bench, *_ in rows]),
+                data_freq=np.asarray([freq for _, freq, *_ in rows]),
+                data_phase=np.asarray(
+                    [phase for *_, phase, _, _ in rows], dtype=np.int64
+                ),
+                data_instructions=np.asarray(
+                    [instructions for *_, instructions, _ in rows], dtype=np.float64
+                ),
+                data_rates=stacked,
+                probe_name=np.asarray([name for name, *_ in probes]),
+                probe_freq=np.asarray([freq for _, freq, *_ in probes]),
+                probe_phase=np.asarray(
+                    [phase for *_, phase, _, _ in probes], dtype=np.int64
+                ),
+                probe_instructions=np.asarray(
+                    [instructions for *_, instructions, _ in probes], dtype=np.float64
+                ),
+                probe_rates=stacked_probes,
+                static=np.asarray(md.static, dtype=np.float64),
+            )
         json_tmp.write_text(
             json.dumps(sidecar, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
@@ -229,10 +226,9 @@ def _matches(sidecar: Mapping, expect: Mapping) -> bool:
             return False
     if "probe_T" in expect and sidecar.get("probe_T") != int(expect["probe_T"]):
         return False
-    if "max_missing_frac" in expect:
-        if sidecar.get("max_missing_frac") != float(expect["max_missing_frac"]):
-            return False
-    return True
+    return "max_missing_frac" not in expect or sidecar.get("max_missing_frac") == float(
+        expect["max_missing_frac"]
+    )
 
 
 def _arrays(path: Path) -> dict[str, np.ndarray] | None:

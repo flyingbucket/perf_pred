@@ -107,8 +107,6 @@ def _model_variants(
 
 
 def _model_array(entries: list) -> tuple[str, dict[str, ModelVariantCfg]]:
-    if not entries:
-        raise ValueError("[[model]] must declare at least one variant")
     family = None
     variants = {}
     for entry in entries:
@@ -141,6 +139,8 @@ def _model_array(entries: list) -> tuple[str, dict[str, ModelVariantCfg]]:
         params = _model_params(name, backbone, ranker, prefix)
         build_cfg(RunCfg, params)
         variants[variant_name] = ModelVariantCfg(mode, params)
+    if family is None:
+        raise ValueError("[[model]] must declare at least one variant")
     return family, variants
 
 

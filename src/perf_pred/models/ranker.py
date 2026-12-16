@@ -72,8 +72,11 @@ class Ranker(nn.Module):
         self.k = nn.Linear(emb, emb)
         self.v = nn.Linear(emb, emb)
         self.score = nn.Sequential(nn.Linear(emb, emb), nn.ReLU(), nn.Linear(emb, 1))
-        nn.init.zeros_(self.score[-1].weight)
-        nn.init.zeros_(self.score[-1].bias)
+        output = self.score[-1]
+        assert isinstance(output, nn.Linear)
+        nn.init.zeros_(output.weight)
+        if output.bias is not None:
+            nn.init.zeros_(output.bias)
         self.n_probes = n_probes
         self.temperature = temperature
 

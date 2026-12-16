@@ -53,7 +53,8 @@ class LocalProbeRanker(nn.Module):
         )
         if self.input_projection is not None:
             nn.init.eye_(self.input_projection.weight.squeeze(-1))
-            nn.init.zeros_(self.input_projection.bias)
+            if self.input_projection.bias is not None:
+                nn.init.zeros_(self.input_projection.bias)
         self.encoder = ProbeEncoder(encoder_channels, hidden=WIDTH, d_model=WIDTH)
         self.probe_proj = nn.Linear(WIDTH + 1, WIDTH)
         self.query_freq = nn.Linear(2, WIDTH)
@@ -167,7 +168,8 @@ class ProgressResNet(nn.Module):
         self.blocks = nn.ModuleList(ResidualBlock(d) for d in (1, 2, 4))
         self.rate_head = nn.Conv1d(WIDTH, channels, 1)
         nn.init.zeros_(self.rate_head.weight)
-        nn.init.zeros_(self.rate_head.bias)
+        if self.rate_head.bias is not None:
+            nn.init.zeros_(self.rate_head.bias)
 
     def encode_program(self, x: Tensor) -> Tensor:
         return self.stem(torch.nan_to_num(x))

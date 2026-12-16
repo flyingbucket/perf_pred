@@ -75,7 +75,8 @@ class ProgressCNN(nn.Module):
         )
         self.rate_head = nn.Conv1d(32, channels, 1)
         nn.init.zeros_(self.rate_head.weight)
-        nn.init.zeros_(self.rate_head.bias)
+        if self.rate_head.bias is not None:
+            nn.init.zeros_(self.rate_head.bias)
 
     def embed_probes(
         self, probe_series: torch.Tensor, weights: torch.Tensor

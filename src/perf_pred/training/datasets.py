@@ -93,8 +93,8 @@ class PairDataset(Dataset):
             self._probes[name] = probe_bank(machine, self.channels, self.probes_t)
         return self._probes[name]
 
-    def __getitem__(self, i: int) -> Sample:
-        pair = self.pairs[i]
+    def __getitem__(self, index: int) -> Sample:
+        pair = self.pairs[index]
         src = self.machines[pair.src_machine]
         dst = self.machines[pair.dst_machine]
         return Sample(

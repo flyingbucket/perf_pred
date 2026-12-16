@@ -32,7 +32,7 @@ def git_state(cwd: Path | str = Path(".")) -> dict[str, Any]:
 
     def _git(*args: str) -> str:
         proc = subprocess.run(
-            ["git", *args], cwd=str(cwd), capture_output=True, text=True
+            ["git", *args], cwd=str(cwd), capture_output=True, text=True, check=False
         )
         return proc.stdout.strip() if proc.returncode == 0 else ""
 
@@ -47,7 +47,7 @@ def git_state(cwd: Path | str = Path(".")) -> dict[str, Any]:
     }
 
 
-def file_sha256(path: Path) -> str:
+def file_sha256(path: Path | str) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 

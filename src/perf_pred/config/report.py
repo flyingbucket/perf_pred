@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from contextlib import ExitStack
 from pathlib import Path
 
 METRIC_FIELDS = (
@@ -35,12 +36,18 @@ class Reporter:
     """Writes ``metrics.csv`` and ``history.csv``; one open file per table."""
 
     def __init__(self, run_dir: Path):
-        self.metrics_file = open(run_dir / "metrics.csv", "w", newline="")
-        self.history_file = open(run_dir / "history.csv", "w", newline="")
-        self.metrics_csv = csv.DictWriter(self.metrics_file, METRIC_FIELDS)
-        self.history_csv = csv.DictWriter(self.history_file, HISTORY_FIELDS)
-        self.metrics_csv.writeheader()
-        self.history_csv.writeheader()
+        with ExitStack() as files:
+            self.metrics_file = files.enter_context(
+                open(run_dir / "metrics.csv", "w", newline="")
+            )
+            self.history_file = files.enter_context(
+                open(run_dir / "history.csv", "w", newline="")
+            )
+            self.metrics_csv = csv.DictWriter(self.metrics_file, METRIC_FIELDS)
+            self.history_csv = csv.DictWriter(self.history_file, HISTORY_FIELDS)
+            self.metrics_csv.writeheader()
+            self.history_csv.writeheader()
+            self._files = files.pop_all()
 
     def metrics(self, rows: list[dict]) -> None:
         for row in rows:
@@ -51,5 +58,4 @@ class Reporter:
         self.history_file.flush()
 
     def close(self) -> None:
-        self.metrics_file.close()
-        self.history_file.close()
+        self._files.close()
