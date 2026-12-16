@@ -97,6 +97,7 @@ class RunData:
     machines: dict[str, MachineData]
     pairs: list[Pair]
 
+
 def load_run_data(data_cfg: DataCfg, pairing_cfg: PairingCfg) -> RunData:
     machines = {m: load_machine(...) for m in data_cfg.machines}
     return RunData(machines, pair_all(machines, pairing_cfg))
@@ -113,10 +114,10 @@ def load_run_data(data_cfg: DataCfg, pairing_cfg: PairingCfg) -> RunData:
 @dataclass(frozen=True)
 class Sample:
     pair: Pair
-    src_static: Tensor   # (20,) float32
-    dst_static: Tensor   # (20,) float32
-    src_probe: Tensor    # (L, C, Tp) float32
-    dst_probe: Tensor    # (L, C, Tp) float32
+    src_static: Tensor  # (20,) float32
+    dst_static: Tensor  # (20,) float32
+    src_probe: Tensor  # (L, C, Tp) float32
+    dst_probe: Tensor  # (L, C, Tp) float32
 ```
 
 `PairDataset.__getitem__`：
@@ -135,10 +136,10 @@ class Sample:
 @dataclass
 class Batch:
     pairs: list[Pair]
-    x: Tensor          # (B, C, T) log1p(src_rate)
-    gr: Tensor         # (B, C, T) dst_rate
-    src_static: Tensor # (B, 20)
-    dst_static: Tensor # (B, 20)
+    x: Tensor  # (B, C, T) log1p(src_rate)
+    gr: Tensor  # (B, C, T) dst_rate
+    src_static: Tensor  # (B, 20)
+    dst_static: Tensor  # (B, 20)
     src_probe: Tensor  # (B, L, C, Tp)
     dst_probe: Tensor  # (B, L, C, Tp)
 ```
@@ -155,12 +156,16 @@ class Batch:
 STATIC_DIM = 20
 STATIC_NORMED_DIM = 60
 
+
 def fit_static_stats(machines: Mapping[str, MachineData]) -> tuple[Tensor, Tensor]:
     """(mean, std) over the run's machine static vectors; std floored at 1e-6."""
 
-def static_normed(src_static: Tensor, dst_static: Tensor,
-                  mean: Tensor, std: Tensor) -> Tensor:
+
+def static_normed(
+    src_static: Tensor, dst_static: Tensor, mean: Tensor, std: Tensor
+) -> Tensor:
     """(B, 60) = [z(src), z(dst), z(dst) - z(src)]."""
+
 
 class StaticNorm(nn.Module):
     """Holds mean/std buffers and exposes forward(src_static, dst_static)."""

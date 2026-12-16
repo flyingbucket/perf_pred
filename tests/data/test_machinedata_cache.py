@@ -140,7 +140,9 @@ def test_round_trip_preserves_every_field(tmp_path):
     assert back.data["a"]["4.2GHz"][1].rates.dtype == np.float32
     assert back.data["a"]["4.2GHz"][1].instructions == 9.0
     assert back.data["b"]["1.0GHz"][0].instructions == 7.0
-    assert np.array_equal(back.data["a"]["4.2GHz"][1].rates, md.data["a"]["4.2GHz"][1].rates)
+    assert np.array_equal(
+        back.data["a"]["4.2GHz"][1].rates, md.data["a"]["4.2GHz"][1].rates
+    )
     assert back.probe_library.names() == ("probe_a", "probe_b")
     assert back.probe_library["probe_a"]["1.0GHz"][1].instructions == 3.0
     assert np.array_equal(

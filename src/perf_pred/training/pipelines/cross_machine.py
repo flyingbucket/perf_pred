@@ -28,16 +28,12 @@ class Cfg:
 
     @property
     def pairs(self) -> tuple[MachinePair, ...]:
-        return tuple(
-            dict.fromkeys(self.training_pairs + self.test_pairs)
-        )
+        return tuple(dict.fromkeys(self.training_pairs + self.test_pairs))
 
     @property
     def training_machines(self) -> set[str]:
         return {
-            machine
-            for pair in self.training_pairs
-            for machine in (pair.src, pair.dst)
+            machine for pair in self.training_pairs for machine in (pair.src, pair.dst)
         }
 
 
@@ -57,9 +53,13 @@ def parse(block: dict, pairing: PairingCfg | None = None) -> Cfg:
         ).pairs
     cfg = build_cfg(Cfg, block)
     if cfg.train_pairs and (cfg.pretrain_pairs or cfg.finetune_pairs):
-        raise ValueError("cross_machine train_pairs cannot be combined with staged training")
+        raise ValueError(
+            "cross_machine train_pairs cannot be combined with staged training"
+        )
     if not (cfg.train_pairs or cfg.pretrain_pairs) or not cfg.test_pairs:
-        raise ValueError("cross_machine requires train_pairs or pretrain_pairs, and test_pairs")
+        raise ValueError(
+            "cross_machine requires train_pairs or pretrain_pairs, and test_pairs"
+        )
     train_dirs = {(p.src, p.dst) for p in cfg.training_pairs}
     test_dirs = {(p.src, p.dst) for p in cfg.test_pairs}
     if overlap := train_dirs & test_dirs:

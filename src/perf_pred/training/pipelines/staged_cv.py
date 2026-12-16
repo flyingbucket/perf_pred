@@ -59,5 +59,7 @@ def run(ctx) -> None:
             ctx.save(model, aux, f"{ctx.cfg.pipeline}_{variant.name}_{fold}")
         for name in ctx.spec.baselines:
             ctx.reporter.metrics(
-                runner.baseline(baseline_env, name, train, test, split="test", fold=fold)
+                runner.baseline(
+                    baseline_env, name, train, test, split="test", fold=fold
+                )
             )

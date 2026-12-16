@@ -142,7 +142,9 @@ def test_single_loop_writes_test_rows(tmp_path):
     assert history and any(h["val_loss"] for h in history)
 
 
-@pytest.mark.parametrize("stage,pair_key", [("pretrain", "pretrain_pairs"), ("train", "train_pairs")])
+@pytest.mark.parametrize(
+    "stage,pair_key", [("pretrain", "pretrain_pairs"), ("train", "train_pairs")]
+)
 def test_cross_machine_runs_one_stage(tmp_path, stage, pair_key):
     ctx = _context(tmp_path)
     ctx.pipeline_cfg = cross_machine.Cfg(

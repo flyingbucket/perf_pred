@@ -44,7 +44,9 @@ def test_freq_ghz_parses_the_modulation_value():
 
 
 def test_all_phases_cross_product_is_ordered():
-    got = phase_combinations(_phases(p1=100, p0=100), _phases(p0=100, p1=100), "all", 0.1)
+    got = phase_combinations(
+        _phases(p1=100, p0=100), _phases(p0=100, p1=100), "all", 0.1
+    )
     assert got == [(0, 0), (0, 1), (1, 0), (1, 1)]
 
 
@@ -108,12 +110,8 @@ def test_directed_pairs_all_phase_combinations():
 
 
 def test_directed_pairs_frequency_cartesian_product():
-    src = _machine(
-        "src", {"b": _data(**{"4.2GHz": {0: 10}, "4.8GHz": {0: 10}})}
-    )
-    dst = _machine(
-        "dst", {"b": _data(**{"3.5GHz": {0: 10}, "4.0GHz": {0: 10}})}
-    )
+    src = _machine("src", {"b": _data(**{"4.2GHz": {0: 10}, "4.8GHz": {0: 10}})})
+    dst = _machine("dst", {"b": _data(**{"3.5GHz": {0: 10}, "4.0GHz": {0: 10}})})
     got = pair_machines(src, dst, _pair())
     assert [(p.src_freq_float, p.dst_freq_float) for p in got] == [
         (4.2, 3.5),
@@ -175,9 +173,7 @@ def test_directed_walks_every_configured_pair_in_order():
 
 def test_directed_warns_once_per_missing_machine_pair():
     src = _machine("src", {"b": _data(**{"4.2GHz": {0: 10}})})
-    cfg = PairingCfg(
-        pairs=(MachinePair("src", "absent"), MachinePair("src", "src"))
-    )
+    cfg = PairingCfg(pairs=(MachinePair("src", "absent"), MachinePair("src", "src")))
     with pytest.warns(RuntimeWarning, match="absent"):
         got = directed_pairs(PairingContext({"src": src}, cfg))
     assert len(got) == 1

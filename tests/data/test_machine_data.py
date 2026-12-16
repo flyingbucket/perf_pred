@@ -54,9 +54,7 @@ def _tree(
     root = tmp_path / "PerfCount_processed"
     for bench in ("bench_a", "bench_b"):
         for phase in range(3):
-            drop = (
-                drop_column if only_phase is None or phase == only_phase else None
-            )
+            drop = drop_column if only_phase is None or phase == only_phase else None
             _write_csv(
                 root
                 / "magi_tp/spec_2017/spec_2017_4.2GHz"
@@ -199,9 +197,7 @@ def test_dropped_machine_is_not_cached(tmp_path):
 
 def test_machine_without_files_returns_none(tmp_path):
     root = _tree(tmp_path)
-    assert (
-        load_machine(root, "x86_server", cache_dir=tmp_path / "cache", **KW) is None
-    )
+    assert load_machine(root, "x86_server", cache_dir=tmp_path / "cache", **KW) is None
 
 
 def test_mismatched_spec_and_hybrid_bins_raise(tmp_path):
@@ -241,7 +237,9 @@ def test_unknown_channel_raises_before_decoding(tmp_path):
 
 def test_unknown_machine_raises_before_scanning(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr("perf_pred.data.machine_data.scan", lambda root: calls.append(1))
+    monkeypatch.setattr(
+        "perf_pred.data.machine_data.scan", lambda root: calls.append(1)
+    )
     with pytest.raises(ValueError, match="unknown machine"):
         load_machine(tmp_path, "nope", cache_dir=tmp_path / "cache", **KW)
     assert calls == []
@@ -255,8 +253,11 @@ def test_custom_machines_root_is_used(tmp_path):
     meta_root = tmp_path / "meta"
     shutil.copytree(MACHINES_ROOT / "magi_tp", meta_root / "magi_tp")
     md = load_machine(
-        _tree(tmp_path), "magi_tp", cache_dir=tmp_path / "cache",
-        machines_root=meta_root, **KW,
+        _tree(tmp_path),
+        "magi_tp",
+        cache_dir=tmp_path / "cache",
+        machines_root=meta_root,
+        **KW,
     )
     assert md is not None and md.static.shape == (20,)
 

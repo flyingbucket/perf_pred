@@ -78,7 +78,10 @@ def test_collate_shapes_and_pairs():
     assert batch.x.shape == (2, C, T)
     assert batch.src_probe.shape == (2, 2, C, TP)
     assert len(batch.pairs) == 2
-    assert torch.allclose(batch.x[0], torch.log1p(torch.tensor(batch.pairs[0].src_rate, dtype=torch.float32)))
+    assert torch.allclose(
+        batch.x[0],
+        torch.log1p(torch.tensor(batch.pairs[0].src_rate, dtype=torch.float32)),
+    )
 
 
 def test_collate_names_the_mismatched_field():

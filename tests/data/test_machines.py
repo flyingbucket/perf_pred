@@ -82,7 +82,9 @@ def test_host_and_cpu_suffix():
 
 
 def test_within_arch_pairs_is_ordered_both_ways_and_skips_self():
-    got = within_arch_pairs(("x86_server", "arm_server", "x86_desktop_heterogeneous_cpu0"))
+    got = within_arch_pairs(
+        ("x86_server", "arm_server", "x86_desktop_heterogeneous_cpu0")
+    )
     assert set(got) == {
         ("x86_server", "x86_desktop_heterogeneous_cpu0"),
         ("x86_desktop_heterogeneous_cpu0", "x86_server"),
@@ -114,9 +116,7 @@ def test_loader_rejects_duplicate_machines(tmp_path):
         load_machines(
             _write(
                 tmp_path,
-                "machine,host,cpu,arch,family\n"
-                "m1,m1,,x86,magi\n"
-                "m1,m1,,x86,magi\n",
+                "machine,host,cpu,arch,family\nm1,m1,,x86,magi\nm1,m1,,x86,magi\n",
             )
         )
 
@@ -137,32 +137,27 @@ def test_loader_rejects_inconsistent_cpu_suffix(tmp_path):
         load_machines(
             _write(
                 tmp_path,
-                "machine,host,cpu,arch,family\n"
-                "m1_cpu2,m1,,x86,perfcount\n",
+                "machine,host,cpu,arch,family\nm1_cpu2,m1,,x86,perfcount\n",
             )
         )
     with pytest.raises(ValueError, match="cpu"):
         load_machines(
             _write(
                 tmp_path,
-                "machine,host,cpu,arch,family\n"
-                "m1,m1,2,x86,perfcount\n",
+                "machine,host,cpu,arch,family\nm1,m1,2,x86,perfcount\n",
             )
         )
     with pytest.raises(ValueError, match="cpu"):
         load_machines(
             _write(
                 tmp_path,
-                "machine,host,cpu,arch,family\n"
-                "m1_cpu2,m1,3,x86,perfcount\n",
+                "machine,host,cpu,arch,family\nm1_cpu2,m1,3,x86,perfcount\n",
             )
         )
 
 
 def test_loader_rejects_empty_machine_or_missing_columns(tmp_path):
     with pytest.raises(ValueError, match="machine"):
-        load_machines(
-            _write(tmp_path, "machine,host,cpu,arch,family\n,m1,,x86,magi\n")
-        )
+        load_machines(_write(tmp_path, "machine,host,cpu,arch,family\n,m1,,x86,magi\n"))
     with pytest.raises(ValueError, match="column"):
         load_machines(_write(tmp_path, "machine,host\nm1,m1\n"))
