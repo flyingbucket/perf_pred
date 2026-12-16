@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from perf_pred.config import RunCfg, build_cfg, load_experiment
-from perf_pred.training.metrics_summary import SUMMARY_FILENAME
+from perf_pred.training.metrics_summary import OVERVIEW_FILENAME, SUMMARY_FILENAME
 from perf_pred.training.run import run
 
 
@@ -55,6 +55,7 @@ def main(argv: list[str] | None = None) -> None:
                 "run_dir": str(run_dir),
                 "metrics": str(run_dir / "metrics.csv"),
                 "metrics_summary": str(run_dir / SUMMARY_FILENAME),
+                "metrics_overview": str(run_dir / OVERVIEW_FILENAME),
             }
         )
     )

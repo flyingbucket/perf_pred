@@ -110,18 +110,19 @@ def _loss(env, spec, model, aux, variant, batch) -> Tensor:
 
 def _epoch(env, spec, model, aux, variant, data, opt) -> float:
     model.train()
-    total, seen = 0.0, 0
+    total = torch.zeros((), dtype=torch.float64, device=env.device)
+    seen = 0
     for batch in data:
         batch = batch.to(env.device)
         loss = _loss(env, spec, model, aux, variant, batch)
         opt.zero_grad()
         loss.backward()
         opt.step()
-        total, seen = (
-            total + float(loss.detach()) * len(batch.pairs),
-            seen + len(batch.pairs),
-        )
-    return total / max(seen, 1)
+        batch_size = len(batch.pairs)
+        total.add_(loss.detach(), alpha=batch_size)
+        seen += batch_size
+    # Read the device scalar only after all minibatches have been processed.
+    return float(total / max(seen, 1))
 
 
 def _val_loss(env, spec, model, aux, variant, pairs: list[Pair]) -> float:
