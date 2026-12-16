@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from perf_pred.data.schemas import (
-    COND_DIM,
     STATIC_DIM,
     MachineData,
     Pair,

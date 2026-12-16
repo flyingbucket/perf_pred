@@ -62,13 +62,13 @@ def fingerprint(files: Sequence[ParsedFile], extra: Sequence[Path] = ()) -> str:
     for file in files:
         stat = file.path.stat()
         digest.update(
-            f"{file.path}\x00{stat.st_size}\x00{stat.st_mtime_ns}\n".encode("utf-8")
+            f"{file.path}\x00{stat.st_size}\x00{stat.st_mtime_ns}\n".encode()
         )
     for path in extra:
         path = Path(path)
         stat = path.stat()
         digest.update(
-            f"{path}\x00{stat.st_size}\x00{stat.st_mtime_ns}\n".encode("utf-8")
+            f"{path}\x00{stat.st_size}\x00{stat.st_mtime_ns}\n".encode()
         )
     return digest.hexdigest()
 

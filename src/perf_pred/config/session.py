@@ -20,7 +20,7 @@ import json
 import subprocess
 import sys
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +53,7 @@ def file_sha256(path: Path) -> str:
 
 def default_stamp(now: datetime | None = None) -> str:
     """UTC run stamp, e.g. ``20261208T153000Z``."""
-    return (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    return (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
 
 
 def run_dir(run_root: Path | str, model: str, slug: str, stamp: str) -> Path:
@@ -76,7 +76,7 @@ def write_run_meta(
         "run_id": run_dir.name,
         "model": getattr(cfg, "model", None),
         "slug": getattr(cfg, "slug", None),
-        "started_at": datetime.now(timezone.utc).isoformat(),
+        "started_at": datetime.now(UTC).isoformat(),
         "git": git_state(),
         "config_file": str(config_path) if config_path else None,
         "config_sha256": file_sha256(config_path)

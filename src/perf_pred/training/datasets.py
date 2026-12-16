@@ -39,7 +39,7 @@ class Batch:
     dst_probe: Tensor
     dst_libraries: tuple[ProbeLibrary, ...] = ()
 
-    def to(self, device: torch.device) -> "Batch":
+    def to(self, device: torch.device) -> Batch:
         names = ("x", "gr", "src_static", "dst_static", "src_probe", "dst_probe")
         moved = {n: getattr(self, n).to(device, non_blocking=True) for n in names}
         return replace(self, **moved)
