@@ -11,7 +11,13 @@ lr = 3e-4
 weight_decay = 1e-2
 lam = 0.1
 seed = 42
-modes = ["scratch", "uniform", "ranker-raw", "ranker-concat", "ranker-concat-cosine"]
+modes = [
+  "scratch",
+  "uniform",
+  "ranker-raw",
+  "ranker-concat",
+  "ranker-concat-cosine",
+]
 warmup_epochs = 2
 
 [[model]]
@@ -40,9 +46,19 @@ backbone = { name = "resnet-film", aux_loss = true, aux_coef = 0.1, cosine_margi
 ranker = { mode = "ranker", input_mode = "concat" }
 
 [data]
-machines = ["x86_desktop_heterogeneous_cpu0", "x86_server", "magi_tp", "magi_desktop"]
-channels = ["cycles", "branches", "branch_misses",
-            "l1_dcache_loads", "l1_dcache_load_misses", "dtlb_load_misses"]
+machines = [
+  "x86_desktop_heterogeneous_cpu0",
+  "x86_server",
+  "magi_tp",
+  "magi_desktop",
+]
+channels = [
+  "branches",
+  "branch_misses",
+  "l1_dcache_loads",
+  "l1_dcache_load_misses",
+  "dtlb_load_misses",
+]
 max_missing_frac = 0.1
 # Optional exact probe names. Omit to load all available probes.
 # probe_names = ["chase_dram", "tt_chained"]
@@ -61,16 +77,16 @@ length_tol = 0.1
 epochs = 60
 finetune_epochs = 20
 pretrain_pairs = [
-    { src = "x86_desktop_heterogeneous_cpu0", dst = "x86_server" },
-    { src = "x86_server", dst = "x86_desktop_heterogeneous_cpu0" },
+  { src = "x86_desktop_heterogeneous_cpu0", dst = "x86_server" },
+  { src = "x86_server", dst = "x86_desktop_heterogeneous_cpu0" },
 ]
 finetune_pairs = [
-    { src = "x86_desktop_heterogeneous_cpu0", dst = "magi_desktop" },
-    { src = "x86_server", dst = "magi_desktop" },
-    { src = "magi_tp", dst = "magi_desktop" },
+  { src = "x86_desktop_heterogeneous_cpu0", dst = "magi_desktop" },
+  { src = "x86_server", dst = "magi_desktop" },
+  { src = "magi_tp", dst = "magi_desktop" },
 ]
 test_pairs = [
-    { src = "x86_desktop_heterogeneous_cpu0", dst = "magi_tp" },
-    { src = "x86_server", dst = "magi_tp" },
-    { src = "magi_desktop", dst = "magi_tp" },
+  { src = "x86_desktop_heterogeneous_cpu0", dst = "magi_tp" },
+  { src = "x86_server", dst = "magi_tp" },
+  { src = "magi_desktop", dst = "magi_tp" },
 ]

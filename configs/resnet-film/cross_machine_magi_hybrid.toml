@@ -11,7 +11,13 @@ lr = 3e-4
 weight_decay = 1e-2
 lam = 0.1
 seed = 42
-modes = ["scratch", "uniform", "ranker-raw", "ranker-concat", "ranker-concat-cosine"]
+modes = [
+  "scratch",
+  "uniform",
+  "ranker-raw",
+  "ranker-concat",
+  "ranker-concat-cosine",
+]
 warmup_epochs = 2
 
 [[model]]
@@ -41,8 +47,13 @@ ranker = { mode = "ranker", input_mode = "concat" }
 
 [data]
 machines = ["magi_tp", "magi_desktop"]
-channels = ["cycles", "branches", "branch_misses",
-            "l1_dcache_loads", "l1_dcache_load_misses", "dtlb_load_misses"]
+channels = [
+  "branches",
+  "branch_misses",
+  "l1_dcache_loads",
+  "l1_dcache_load_misses",
+  "dtlb_load_misses",
+]
 max_missing_frac = 0.1
 # Optional exact probe names. Omit to load all available probes.
 # probe_names = ["chase_dram", "tt_chained"]
@@ -59,9 +70,5 @@ length_tol = 0.1
 
 [training.cross_machine]
 epochs = 50
-train_pairs = [
-    { src = "magi_tp", dst = "magi_desktop" },
-]
-test_pairs = [
-    { src = "magi_desktop", dst = "magi_tp" },
-]
+train_pairs = [{ src = "magi_tp", dst = "magi_desktop" }]
+test_pairs = [{ src = "magi_desktop", dst = "magi_tp" }]
