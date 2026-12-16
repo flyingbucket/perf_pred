@@ -284,7 +284,7 @@ def load_experiment(path: Path | str, *, validate: bool = True) -> LoadedConfig:
         name = get_model(str(meta["model"])).default_pipeline
         meta["pipeline"] = name
     if not isinstance(pipelines, dict):
-        raise ValueError(f"{path}: [pipelines] must be a table, got {pipelines!r}")
+        raise TypeError(f"{path}: [pipelines] must be a table, got {pipelines!r}")
     unknown = sorted(set(pipelines) - {name})
     if unknown:
         raise ValueError(
@@ -292,7 +292,7 @@ def load_experiment(path: Path | str, *, validate: bool = True) -> LoadedConfig:
         )
     block = pipelines.get(name, {})
     if not isinstance(block, dict):
-        raise ValueError(f"{path}: [pipelines.{name}] must be a table")
+        raise TypeError(f"{path}: [pipelines.{name}] must be a table")
     from perf_pred.training.pipelines import get_pipeline
 
     if name == "cross_machine":

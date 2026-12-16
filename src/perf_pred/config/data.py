@@ -48,7 +48,7 @@ def _path(name: str, value: Any) -> Path:
 
 def _bins(value: Any) -> dict[str, int]:
     if not isinstance(value, Mapping):
-        raise ValueError(f"bins must be a table, got {value!r}")
+        raise TypeError(f"bins must be a table, got {value!r}")
     missing = [kind for kind in DEFAULT_BINS if kind not in value]
     unknown = sorted(set(value) - set(DEFAULT_BINS))
     if missing or unknown:
@@ -73,7 +73,7 @@ def _bins(value: Any) -> dict[str, int]:
 
 def _machines(value: Any) -> tuple[str, ...]:
     if isinstance(value, str) or not isinstance(value, Sequence):
-        raise ValueError(f"machines must be a list of ids, got {value!r}")
+        raise TypeError(f"machines must be a list of ids, got {value!r}")
     ordered = tuple(dict.fromkeys(str(machine) for machine in value))
     unknown = [machine for machine in ordered if machine not in MACHINES]
     if unknown:
