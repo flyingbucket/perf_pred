@@ -66,7 +66,8 @@ Declared `(model, pipeline)` pairs:
 
 A model rejects any pipeline outside its allowed set before training starts.
 
-For `cross_machine`, write the directed `{ src, dst }` entries in
+For single-stage `cross_machine` runs, set `train_pairs`, `test_pairs` and
+`epochs` in `[training.cross_machine]`. For staged runs, write the directed `{ src, dst }` entries in
 `pretrain_pairs`, optional `finetune_pairs`, and `test_pairs` under
 `[training.cross_machine]`. The lists inherit the match settings in
 `[pairing]`. A direction can appear in both training stages with the same

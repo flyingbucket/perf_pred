@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Train all modes in cross_machine_x86.toml from a pinned detached checkout.
+# Train all modes in a ResNet cross-machine config from a pinned checkout.
 # Inputs: shared Python environment, machine data, and optional Git bundle/cache seed.
 # Outputs: training logs, experiment metrics, history, and one checkpoint per mode.
 set -Eeuo pipefail
 
-if (( $# < 8 || $# > 10 )); then
-    printf 'Usage: %s REMOTE_ROOT REMOTE BRANCH SHA RUN_ID BATCH_SIZE PRETRAIN_EPOCHS FINETUNE_EPOCHS [ORIGIN_BUNDLE] [CACHE_SEED]\n' "$0" >&2
+if (( $# < 8 || $# > 11 )); then
+    printf 'Usage: %s REMOTE_ROOT REMOTE BRANCH SHA RUN_ID BATCH_SIZE EPOCHS FINETUNE_EPOCHS [ORIGIN_BUNDLE] [CACHE_SEED] [CONFIG]\n' "$0" >&2
     exit 2
 fi
 remote_root=$(cd "$1" && pwd -P)
@@ -14,14 +14,16 @@ branch=$3
 sha=$4
 run_id=$5
 batch_size=$6
-pretrain_epochs=$7
+epochs=$7
 finetune_epochs=$8
 bundle=${9:-}
 cache_seed=${10:-}
+source_config=${11:-configs/resnet-film/cross_machine_x86.toml}
 [[ $sha =~ ^[0-9a-f]{40}$ && $run_id =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]]
-for value in "$batch_size" "$pretrain_epochs" "$finetune_epochs"; do
+for value in "$batch_size" "$epochs"; do
     [[ $value =~ ^[1-9][0-9]*$ ]]
 done
+[[ $finetune_epochs =~ ^(0|[1-9][0-9]*)$ ]]
 git check-ref-format "refs/heads/$branch"
 
 logs="$remote_root/artifact_cicd/$run_id"
@@ -58,7 +60,6 @@ printf 'started_utc\t%s\nrun_id\t%s\nexpected_sha\t%s\nbranch\t%s\npid\t%s\n' \
 printf 'actual_sha\t%s\nworktree\t%s\n' "$sha" "$checkout" >>"$status"
 
 python="$remote_root/.venv/bin/python"
-source_config=configs/resnet-film/cross_machine_x86.toml
 config="$logs/train.toml"
 run_root="$remote_root/experiments/pseudo_cicd/$run_id"
 [[ -x $python && -f $source_config ]]
@@ -77,20 +78,26 @@ if [[ -n $cache_seed ]]; then
 fi
 export PYTHONPATH="$checkout/src${PYTHONPATH:+:$PYTHONPATH}"
 
-"$python" - "$source_config" "$config" "$batch_size" "$pretrain_epochs" "$finetune_epochs" <<'PY'
+"$python" - "$source_config" "$config" "$batch_size" "$epochs" "$finetune_epochs" <<'PY'
 import re
 import sys
 import tomllib
 from pathlib import Path
 
 source, effective = map(Path, sys.argv[1:3])
-batch_size, pretrain_epochs, finetune_epochs = map(int, sys.argv[3:])
+batch_size, epochs, finetune_epochs = map(int, sys.argv[3:])
 text = source.read_text()
 expected = tomllib.loads(text)
 training = expected["training"]
+pipeline = training["cross_machine"]
 training["batch_size"] = batch_size
-training["cross_machine"].update(epochs=pretrain_epochs, finetune_epochs=finetune_epochs)
-for key, value in (("batch_size", batch_size), ("epochs", pretrain_epochs), ("finetune_epochs", finetune_epochs)):
+pipeline["epochs"] = epochs
+overrides = {"batch_size": batch_size, "epochs": epochs}
+if pipeline.get("finetune_pairs"):
+    pipeline["finetune_epochs"] = overrides["finetune_epochs"] = finetune_epochs
+elif finetune_epochs:
+    raise ValueError("Finetune epochs require a configured finetune direction")
+for key, value in overrides.items():
     text, count = re.subn(rf"^{key}[ \t]*=[ \t]*[0-9]+[ \t]*$", f"{key} = {value}", text, flags=re.M)
     if count != 1:
         raise ValueError(f"Expected one setting for {key}, found {count}")
@@ -122,8 +129,10 @@ assert loaded.meta["pipeline"] == "cross_machine"
 assert torch.cuda.is_available(), "CUDA is required for the x86 training configuration"
 print(f"python={sys.version.split()[0]} torch={torch.__version__} gpu={torch.cuda.get_device_name(0)}", file=sys.stderr)
 print(f"experiment\t{run_dir(run_root, loaded.meta['model'], loaded.meta['slug'], stamp)}")
-print(f"pretrain_epochs\t{loaded.pipeline.epochs}")
-print(f"finetune_epochs\t{loaded.pipeline.finetune_epochs}")
+stage = "train" if loaded.pipeline.train_pairs else "pretrain"
+print(f"{stage}_epochs\t{loaded.pipeline.epochs}")
+if loaded.pipeline.finetune_pairs:
+    print(f"finetune_epochs\t{loaded.pipeline.finetune_epochs}")
 print(f"batch_size\t{cfg.batch_size}")
 PY
 experiment=$(awk -F '\t' '$1 == "experiment" { print $2 }' "$status")
@@ -157,7 +166,8 @@ expected_sha = sys.argv[3]
 loaded = load_experiment(config)
 pipeline = loaded.pipeline
 modes = loaded.params.get("modes") or list(loaded.params["model_variants"])
-stage_epochs = {"pretrain": pipeline.epochs}
+stage = "train" if pipeline.train_pairs else "pretrain"
+stage_epochs = {stage: pipeline.epochs}
 if pipeline.finetune_pairs:
     stage_epochs["finetune"] = pipeline.finetune_epochs
 

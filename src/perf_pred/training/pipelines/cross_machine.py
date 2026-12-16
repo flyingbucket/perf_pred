@@ -20,18 +20,23 @@ class Cfg:
     finetune_epochs: int = 10
     lr: float | None = None
     finetune_lr: float | None = None
+    train_pairs: tuple[MachinePair, ...] = ()
+
+    @property
+    def training_pairs(self) -> tuple[MachinePair, ...]:
+        return self.train_pairs or self.pretrain_pairs + self.finetune_pairs
 
     @property
     def pairs(self) -> tuple[MachinePair, ...]:
         return tuple(
-            dict.fromkeys(self.pretrain_pairs + self.finetune_pairs + self.test_pairs)
+            dict.fromkeys(self.training_pairs + self.test_pairs)
         )
 
     @property
     def training_machines(self) -> set[str]:
         return {
             machine
-            for pair in self.pretrain_pairs + self.finetune_pairs
+            for pair in self.training_pairs
             for machine in (pair.src, pair.dst)
         }
 
@@ -42,7 +47,7 @@ def parse(block: dict, pairing: PairingCfg | None = None) -> Cfg:
     if pairing.pairs:
         raise ValueError("cross_machine expects pairs in its stage lists")
     block = dict(block)
-    for key in ("pretrain_pairs", "finetune_pairs", "test_pairs"):
+    for key in ("train_pairs", "pretrain_pairs", "finetune_pairs", "test_pairs"):
         block[key] = parse_pairing_cfg(
             {
                 "pairs": block.pop(key, ()),
@@ -51,9 +56,11 @@ def parse(block: dict, pairing: PairingCfg | None = None) -> Cfg:
             }
         ).pairs
     cfg = build_cfg(Cfg, block)
-    if not cfg.pretrain_pairs or not cfg.test_pairs:
-        raise ValueError("cross_machine requires pretrain_pairs and test_pairs")
-    train_dirs = {(p.src, p.dst) for p in cfg.pretrain_pairs + cfg.finetune_pairs}
+    if cfg.train_pairs and (cfg.pretrain_pairs or cfg.finetune_pairs):
+        raise ValueError("cross_machine train_pairs cannot be combined with staged training")
+    if not (cfg.train_pairs or cfg.pretrain_pairs) or not cfg.test_pairs:
+        raise ValueError("cross_machine requires train_pairs or pretrain_pairs, and test_pairs")
+    train_dirs = {(p.src, p.dst) for p in cfg.training_pairs}
     test_dirs = {(p.src, p.dst) for p in cfg.test_pairs}
     if overlap := train_dirs & test_dirs:
         raise ValueError(
@@ -81,7 +88,8 @@ def _select(
 def run(ctx) -> None:
     cfg: Cfg = ctx.pipeline_cfg
     pairs = ctx.data.pairs
-    pretrain = _select(pairs, cfg.pretrain_pairs, "pretrain")
+    first_stage = "train" if cfg.train_pairs else "pretrain"
+    first_pairs = _select(pairs, cfg.train_pairs or cfg.pretrain_pairs, first_stage)
     finetune = _select(pairs, cfg.finetune_pairs, "finetune")
     test = _select(pairs, cfg.test_pairs, "test")
     for variant in ctx.variants():
@@ -93,10 +101,10 @@ def run(ctx) -> None:
             model,
             aux,
             variant,
-            pretrain,
+            first_pairs,
             cfg.epochs,
             lr=cfg.lr,
-            stage="pretrain",
+            stage=first_stage,
         )
         if finetune:
             runner.fit(
@@ -114,7 +122,7 @@ def run(ctx) -> None:
             runner.evaluate(env, ctx.spec, model, aux, variant, test, split="test")
         )
         ctx.save(model, aux, f"{ctx.cfg.pipeline}_{variant.name}")
-    train = _select(pairs, cfg.pretrain_pairs + cfg.finetune_pairs, "training")
+    train = _select(pairs, cfg.training_pairs, "training")
     env = ctx.env()
     for name in ctx.spec.baselines:
         ctx.reporter.metrics(runner.baseline(env, name, train, test, split="test"))

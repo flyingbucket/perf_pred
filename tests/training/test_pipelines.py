@@ -142,19 +142,20 @@ def test_single_loop_writes_test_rows(tmp_path):
     assert history and any(h["val_loss"] for h in history)
 
 
-def test_cross_machine_runs_without_a_finetune_stage(tmp_path):
+@pytest.mark.parametrize("stage,pair_key", [("pretrain", "pretrain_pairs"), ("train", "train_pairs")])
+def test_cross_machine_runs_one_stage(tmp_path, stage, pair_key):
     ctx = _context(tmp_path)
     ctx.pipeline_cfg = cross_machine.Cfg(
-        pretrain_pairs=(MachinePair("m_b", "m_a"),),
         test_pairs=(MachinePair("m_a", "m_b"),),
         epochs=1,
+        **{pair_key: (MachinePair("m_b", "m_a"),)},
     )
     cross_machine.run(ctx)
     ctx.reporter.close()
     rows = _rows(tmp_path)
     assert rows
     assert {r["dst_machine"] for r in rows} == {"m_b"}
-    assert [r["stage"] for r in _rows(tmp_path, "history.csv")] == ["pretrain"]
+    assert [r["stage"] for r in _rows(tmp_path, "history.csv")] == [stage]
 
 
 def test_cross_machine_rejects_a_test_direction_in_training():
