@@ -8,6 +8,7 @@ reads attributes off the object it is given.
 
 from __future__ import annotations
 
+import math
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ DATA_KEYS = (
     "bins",
     "max_missing_frac",
     "probe_names",
+    "rate_scale",
 )
 
 
@@ -105,6 +107,7 @@ class DataCfg:
     bins: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_BINS))
     max_missing_frac: float = 0.1
     probe_names: tuple[str, ...] | None = None
+    rate_scale: float = 1.0
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -118,6 +121,15 @@ class DataCfg:
         object.__setattr__(self, "machines", _machines(self.machines))
         object.__setattr__(self, "bins", _bins(self.bins))
         object.__setattr__(self, "max_missing_frac", _frac(self.max_missing_frac))
+        scale = self.rate_scale
+        if (
+            isinstance(scale, bool)
+            or not isinstance(scale, (int, float))
+            or not math.isfinite(scale)
+            or scale <= 0
+        ):
+            raise ValueError("rate_scale must be a finite positive number")
+        object.__setattr__(self, "rate_scale", float(scale))
         if self.probe_names is not None:
             names = self.probe_names
             if not isinstance(names, (list, tuple)) or any(

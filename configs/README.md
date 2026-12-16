@@ -30,7 +30,8 @@ The remaining blocks:
   applies an identity-initialized, shape-preserving 1×1 convolution.
 - `[data]`: `DataCfg`. It owns `machines`, `channels`, `bins` and
   `max_missing_frac`; `bins` is the only source of the spec/hybrid/probe
-  widths. Set `probe_names = ["chase_dram", "tt_chained"]` to load only
+  widths. Set `rate_scale` to multiply program and probe rates after cache loading.
+  The default is 1. Set `probe_names = ["chase_dram", "tt_chained"]` to load only
   those probe programs, omit the key to load all probes, or use `[]` for
   an empty probe library.
 - `[pairing]`: `PairingCfg`. An inline array of `{ src, dst }` tables picks

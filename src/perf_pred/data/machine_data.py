@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+
+import numpy as np
 
 from perf_pred.data.channels import validate
 from perf_pred.data.decoder import ShortSeries, decode
@@ -169,6 +171,20 @@ def _summary(dropped: list[tuple[ParsedFile, str]], total: int) -> str:
     return f"{len(dropped)}/{total} series dropped ({reasons})"
 
 
+def _scale_tree(tree: SeriesTree, scale: float) -> SeriesTree:
+    with np.errstate(over="raise"):
+        return {
+            name: {
+                freq: {
+                    phase: replace(series, rates=series.rates * scale)
+                    for phase, series in phases.items()
+                }
+                for freq, phases in frequencies.items()
+            }
+            for name, frequencies in tree.items()
+        }
+
+
 def load_data(cfg) -> list[MachineData]:
     """Load every machine named by ``cfg`` in order; warn and skip drops.
 
@@ -176,6 +192,7 @@ def load_data(cfg) -> list[MachineData]:
     touch torch, and does not import anything from ``perf_pred.training``.
     """
     loaded: list[MachineData] = []
+    scale = getattr(cfg, "rate_scale", 1.0)
     for machine in cfg.machines:
         machine_data = load_machine(
             cfg.perfcount_root,
@@ -194,5 +211,13 @@ def load_data(cfg) -> list[MachineData]:
                 stacklevel=2,
             )
         else:
+            if scale != 1.0:
+                machine_data = replace(
+                    machine_data,
+                    data=_scale_tree(machine_data.data, scale),
+                    probe_library=ProbeLibrary(
+                        _scale_tree(machine_data.probe_library.series, scale)
+                    ),
+                )
             loaded.append(machine_data)
     return loaded

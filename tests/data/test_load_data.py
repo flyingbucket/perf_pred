@@ -97,6 +97,37 @@ def test_dropped_machine_warns_exactly_once(monkeypatch):
     assert "m2" in str(runtime[1].message)
 
 
+def test_rate_scale_applies_to_programs_and_probes_without_changing_cache(
+    cfg_with_csv_root,
+):
+    cfg = cfg_with_csv_root
+    _write_csv(
+        cfg.perfcount_root
+        / "magi_tp/probe/probe_4.2GHz/aligned_probe_probe_a_4.2GHz_phase0.csv"
+    )
+    original = load_data(cfg)[0]
+    cfg.rate_scale = 100.0
+    scaled = load_data(cfg)[0]
+    cfg.rate_scale = 1.0
+    reloaded = load_data(cfg)[0]
+    for before, after, cached in (
+        (
+            original.data["bench_a"]["4.2GHz"][0],
+            scaled.data["bench_a"]["4.2GHz"][0],
+            reloaded.data["bench_a"]["4.2GHz"][0],
+        ),
+        (
+            original.probe_library["probe_a"]["4.2GHz"][0],
+            scaled.probe_library["probe_a"]["4.2GHz"][0],
+            reloaded.probe_library["probe_a"]["4.2GHz"][0],
+        ),
+    ):
+        np.testing.assert_array_equal(after.rates, before.rates * 100)
+        np.testing.assert_array_equal(cached.rates, before.rates)
+        assert before.instructions == after.instructions == cached.instructions
+    np.testing.assert_array_equal(scaled.static, original.static)
+
+
 def test_load_data_forwards_the_config_to_load_machine(monkeypatch):
     seen = []
 
