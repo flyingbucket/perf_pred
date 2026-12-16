@@ -17,7 +17,7 @@ experiment="experiments/resnet-film/$id-x86-magi-two-targets"
 set -x
 .venv/bin/python -c 'import torch; print(torch.cuda.get_device_name(0))'
 tests=0
-.venv/bin/python -m pytest -q >"$logs/test.log" 2>&1 || tests=$?
+.venv/bin/python -m pytest -q tests >"$logs/test.log" 2>&1 || tests=$?
 echo "pytest_exit_code=$tests experiment=$experiment"
 .venv/bin/python -u -m perf_pred.training.train --config "$config" --epochs 1 --stamp "$id" >"$logs/train.log" 2>&1
 .venv/bin/python - "$experiment" "$config" <<'PY'
