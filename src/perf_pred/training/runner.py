@@ -31,34 +31,58 @@ def resolve(name: str) -> torch.device:
     return torch.device(text)
 
 
+def _rate_errors(pred_log1p: Tensor, gt_rates: Tensor) -> tuple[Tensor, Tensor]:
+    """Per-channel total errors and shape KL without materializing exp(pred)."""
+    clipped = pred_log1p.clamp_min(0)
+    # expm1(x) = exp(x) * (1 - exp(-x)); shift the sum by its maximum.
+    shift = clipped.amax(dim=-1, keepdim=True).detach()
+    fraction = -torch.expm1(-clipped)
+    mass = torch.exp(-shift) + (torch.exp(clipped - shift) * fraction).sum(
+        dim=-1, keepdim=True
+    )
+    log_total = (shift + mass.log()).squeeze(-1)
+    err = (log_total - torch.log1p(gt_rates.sum(-1))).abs()
+    log_smoothed = clipped + (fraction + EPS * torch.exp(-clipped)).log()
+    log_q = log_smoothed.log_softmax(dim=-1)
+    p = gt_rates + EPS
+    p = p / p.sum(dim=-1, keepdim=True)
+    shape = (p * (p.log() - log_q)).sum(dim=-1)
+    return err, shape
+
+
 def demo_loss(
     pred_log1p: Tensor, gt_rates: Tensor, lam: float
 ) -> tuple[Tensor, Tensor, Tensor]:
     """``L_mag + lam * L_shape``; the KL term alone is magnitude-blind."""
-    r_hat = torch.expm1(pred_log1p).clamp_min(0)
     gt_log1p = torch.log1p(gt_rates).expand_as(pred_log1p)
     mag_bin = F.huber_loss(pred_log1p, gt_log1p, reduction="mean", delta=1.0)
-    err = (torch.log1p(r_hat.sum(-1)) - torch.log1p(gt_rates.sum(-1))).abs()
-    mag_tot = torch.where(err < 1.0, 0.5 * err**2, err - 0.5).mean()
-    p = (gt_rates + EPS) / (gt_rates.sum(-1, keepdim=True) + EPS * gt_rates.shape[-1])
-    q = (r_hat + EPS) / (r_hat.sum(-1, keepdim=True) + EPS * r_hat.shape[-1])
-    shape = (p * (p.log() - q.log())).sum(dim=-1).mean()
+    err, shape = _rate_errors(pred_log1p, gt_rates)
+    mag_tot = F.huber_loss(err, torch.zeros_like(err), delta=1.0)
     mag = mag_bin + mag_tot
+    shape = shape.mean()
     return mag + lam * shape, mag, shape
+
+
+def _metrics_from_log1p(pred_log1p: Tensor, gt_rates: Tensor) -> dict[str, float]:
+    pred_log1p = pred_log1p.clamp_min(0)
+    err = pred_log1p - torch.log1p(gt_rates)
+    total, shape = _rate_errors(pred_log1p, gt_rates)
+    return {
+        "log1p_rmse": float(err.pow(2).mean().sqrt()),
+        "log1p_rmse_per_ch": float(err.pow(2).mean(dim=-1).sqrt().mean()),
+        "total_rate_logratio": float(total.mean()),
+        "shape_kl": float(shape.mean()),
+    }
 
 
 def metrics(pred: Pred, gt: Pred) -> dict[str, float]:
     r_hat = torch.as_tensor(pred.rates, dtype=torch.float32)
     r = torch.as_tensor(gt.rates, dtype=torch.float32)
-    err = torch.log1p(r_hat) - torch.log1p(r)
-    total = (torch.log1p(r_hat.sum(-1)) - torch.log1p(r.sum(-1))).abs().mean()
-    shape = demo_loss(torch.log1p(r_hat), r, lam=0.0)[2]
-    return {
-        "log1p_rmse": float(err.pow(2).mean().sqrt()),
-        "log1p_rmse_per_ch": float(err.pow(2).mean(dim=-1).sqrt().mean()),
-        "total_rate_logratio": float(total),
-        "shape_kl": float(shape),
-    }
+    scores = _metrics_from_log1p(torch.log1p(r_hat), r)
+    scores["total_rate_logratio"] = float(
+        (torch.log1p(r_hat.sum(-1)) - torch.log1p(r.sum(-1))).abs().mean()
+    )
+    return scores
 
 
 @dataclass(frozen=True)
@@ -210,7 +234,7 @@ def fit(
             aux.load_state_dict(state[1])
 
 
-def _rows(env, pair, pred: Pred, mode, split, arm, fold) -> list[dict]:
+def _rows(env, pair, scores: dict[str, float], mode, split, arm, fold) -> list[dict]:
     base = {
         "pipeline": env.cfg.pipeline,
         "arm": arm,
@@ -223,7 +247,6 @@ def _rows(env, pair, pred: Pred, mode, split, arm, fold) -> list[dict]:
         "src_freq": pair.src_freq_float,
         "dst_freq": pair.dst_freq_float,
     }
-    scores = metrics(pred, Pred(rates=pair.dst_rate))
     return [{**base, "metric": k, "value": v} for k, v in scores.items()]
 
 
@@ -248,11 +271,11 @@ def evaluate(
         for batch in loader(_dataset(env, pairs), env.cfg.batch_size):
             batch = batch.to(env.device)
             pred, _ = spec.forward(model, aux, batch, variant.probes)
-            rates = torch.expm1(pred).clamp_min(0).float().cpu().numpy()
-            for i, pair in enumerate(batch.pairs):
-                rows += _rows(
-                    env, pair, Pred(rates=rates[i]), variant.name, split, arm, fold
-                )
+            for pair, logged, target in zip(
+                batch.pairs, pred.float().cpu(), batch.gr.float().cpu(), strict=True
+            ):
+                scores = _metrics_from_log1p(logged, target)
+                rows += _rows(env, pair, scores, variant.name, split, arm, fold)
     return rows
 
 
@@ -277,5 +300,6 @@ def baseline(
         raise ValueError(f"unknown baseline {name!r}")
     rows: list[dict] = []
     for pair in pairs:
-        rows += _rows(env, pair, predict(pair), name, split, arm, fold)
+        scores = metrics(predict(pair), Pred(rates=pair.dst_rate))
+        rows += _rows(env, pair, scores, name, split, arm, fold)
     return rows

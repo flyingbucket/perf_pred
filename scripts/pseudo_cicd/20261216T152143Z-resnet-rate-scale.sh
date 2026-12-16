@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Sweep global rate multipliers for ResNet-FiLM with parallel mode workers.
-# Inputs: expected Git SHA and two CUDA device indexes, one per concurrent run.
+# Inputs: expected Git SHA and two GPU indexes, or one GPU for the high-scale retry.
 # Outputs: per-scale smoke/full logs and experiment CSVs in the usual locations.
 set -euo pipefail
 
-if [[ $# != 3 || ! $1 =~ ^[0-9a-f]{40}$ || ! $2 =~ ^[0-9]+$ ||
-      ! $3 =~ ^[0-9]+$ || $2 == "$3" ]]; then
-    printf 'Usage: %s EXPECTED_SHA GPU_A GPU_B\n' "$0" >&2
+if [[ ( $# != 2 && $# != 3 ) || ! $1 =~ ^[0-9a-f]{40}$ || ! $2 =~ ^[0-9]+$ ||
+      ( $# == 3 && ( ! $3 =~ ^[0-9]+$ || $2 == "$3" ) ) ]]; then
+    printf 'Usage: %s EXPECTED_SHA GPU_A [GPU_B]\n' "$0" >&2
     exit 2
 fi
 run_id=${0##*/}
 run_id=${run_id%.sh}
+if (( $# == 2 )); then
+    run_id="$run_id-stable"
+fi
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 actual_sha=$(git rev-parse HEAD)
 [[ $(pwd -P) == "$root" && $(git rev-parse --show-toplevel) == "$root" && $actual_sha == "$1" ]]
@@ -25,7 +28,7 @@ finish() {
 }
 trap finish EXIT
 printf 'started_utc\t%s\nrun_id\t%s\npid\t%s\nactual_sha\t%s\nbranch\t%s\ngpus\t%s,%s\n' \
-    "$(date -u +%FT%TZ)" "$run_id" "$$" "$actual_sha" "$(git branch --show-current)" "$2" "$3" >"$status"
+    "$(date -u +%FT%TZ)" "$run_id" "$$" "$actual_sha" "$(git branch --show-current)" "$2" "${3:-}" >"$status"
 
 python="$root/.venv/bin/python"
 config=configs/resnet-film/cross_machine_x86_magi_two_targets.toml
@@ -128,6 +131,11 @@ run_queue() {
     done
     return "$result"
 }
+
+if (( $# == 2 )); then
+    run_queue "$2" 10000000
+    exit
+fi
 
 run_queue "$2" 10000000 1 &
 first=$!

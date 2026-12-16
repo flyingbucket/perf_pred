@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from perf_pred.models.baselines import Pred
-from perf_pred.training.runner import demo_loss, metrics
+from perf_pred.training.runner import _metrics_from_log1p, demo_loss, metrics
 
 
 def _pred(rates) -> Pred:
@@ -83,3 +83,15 @@ def test_zero_bins_stay_finite():
     gt[0, :4] = 0.0
     total, _, _ = demo_loss(torch.log1p(gt), gt, lam=0.1)
     assert torch.isfinite(total)
+
+
+def test_large_logged_predictions_keep_loss_gradients_and_metrics_finite():
+    pred = torch.tensor([[0.0, 90.0, 1_100.0]], requires_grad=True)
+    target = torch.tensor([[0.0, 10.0, 10.0]])
+    loss, _, _ = demo_loss(pred, target, lam=0.1)
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert pred.grad is not None and torch.isfinite(pred.grad).all()
+    scored = _metrics_from_log1p(pred.detach(), target)
+    assert all(np.isfinite(value) for value in scored.values())
+    assert scored["total_rate_logratio"] == pytest.approx(1100 - np.log1p(20))
