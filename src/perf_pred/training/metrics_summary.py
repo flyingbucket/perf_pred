@@ -42,7 +42,13 @@ def _write_csv(path: Path, rows: Iterable[Sequence[object]]) -> None:
 
 def summarize_metrics(source: Path, output: Path | None = None) -> Path:
     """Write the detailed summary and model-by-metric overview side by side."""
-    output = output if output is not None else source.with_name(SUMMARY_FILENAME)
+    if source.is_dir():
+        sources = sorted(source.glob("metrics.*.csv"))
+        if not sources:
+            sources = [source / "metrics.csv"]
+    else:
+        sources = [source]
+    output = output if output is not None else sources[0].with_name(SUMMARY_FILENAME)
     overview_name = (
         OVERVIEW_FILENAME
         if output.name == SUMMARY_FILENAME
@@ -50,39 +56,42 @@ def summarize_metrics(source: Path, output: Path | None = None) -> Path:
     )
     overview = output.with_name(overview_name)
     if (
-        source.resolve() in (output.resolve(), overview.resolve())
+        any(
+            path.resolve() in (output.resolve(), overview.resolve()) for path in sources
+        )
         or output.resolve() == overview.resolve()
     ):
         raise ValueError("metrics input, summary and overview must be different files")
 
     values: dict[tuple[str, ...], list[float]] = defaultdict(list)
     nonfinite: Counter[tuple[str, ...]] = Counter()
-    with source.open(newline="", encoding="utf-8-sig") as stream:
-        reader = csv.DictReader(stream)
-        missing = {"mode", "metric", "value"} - set(reader.fieldnames or ())
-        if missing:
-            raise ValueError(f"{source}: missing CSV columns {sorted(missing)}")
-        for row in reader:
-            try:
-                value = float(row["value"])
-            except (TypeError, ValueError) as exc:
-                raise ValueError(
-                    f"{source}:{reader.line_num}: invalid metric value"
-                ) from exc
-            if not row["mode"] or not row["metric"]:
-                raise ValueError(
-                    f"{source}:{reader.line_num}: metric and mode are required"
-                )
-            group = tuple(row.get(field) or "" for field in GROUP_FIELDS[:4])
-            src, dst = row.get("src_machine"), row.get("dst_machine")
-            keys = [(*group, "overall", "", "", row["mode"])]
-            if src and dst:
-                keys.append((*group, "direction", src, dst, row["mode"]))
-            for key in keys:
-                if math.isfinite(value):
-                    values[key].append(value)
-                else:
-                    nonfinite[key] += 1
+    for path in sources:
+        with path.open(newline="", encoding="utf-8-sig") as stream:
+            reader = csv.DictReader(stream)
+            missing = {"mode", "metric", "value"} - set(reader.fieldnames or ())
+            if missing:
+                raise ValueError(f"{path}: missing CSV columns {sorted(missing)}")
+            for row in reader:
+                try:
+                    value = float(row["value"])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"{path}:{reader.line_num}: invalid metric value"
+                    ) from exc
+                if not row["mode"] or not row["metric"]:
+                    raise ValueError(
+                        f"{path}:{reader.line_num}: metric and mode are required"
+                    )
+                group = tuple(row.get(field) or "" for field in GROUP_FIELDS[:4])
+                src, dst = row.get("src_machine"), row.get("dst_machine")
+                keys = [(*group, "overall", "", "", row["mode"])]
+                if src and dst:
+                    keys.append((*group, "direction", src, dst, row["mode"]))
+                for key in keys:
+                    if math.isfinite(value):
+                        values[key].append(value)
+                    else:
+                        nonfinite[key] += 1
 
     def ordering(key: tuple[str, ...]) -> tuple:
         return (*key[:4], key[4] != "overall", *key[5:])
@@ -125,7 +134,7 @@ def summarize_metrics(source: Path, output: Path | None = None) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "metrics", type=Path, help="Path to the experiment's metrics.csv"
+        "metrics", type=Path, help="Run directory or a single metrics CSV"
     )
     parser.add_argument(
         "-o",

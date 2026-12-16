@@ -12,7 +12,7 @@ The remaining blocks:
   `[training.<pipeline>]`.
 - `[[model]]`: one complete model configuration. Each entry has a
   `variant_name`, a `backbone` table and a `ranker` table. Select entries by
-  name in `training.modes`, or omit `modes` to run the array in order.
+  name in `training.modes`, or omit `modes` to train all entries.
   Names appear in metrics, history and checkpoint filenames. A run compares
   variants of one backbone family.
 - `model.backbone`: model family in `name` and backbone hyperparameters.
@@ -91,9 +91,15 @@ and learns attention over the available frequency tokens.
     --config configs/transformer/end2end.toml --epochs 1 --run-root /tmp/smoke
 ```
 
+Each distinct mode runs in a separate spawned process on the same configured
+device by default. Set `mode_workers = 2` under `[training]` to limit concurrency,
+or `1` to run serially. Each worker has its own dataset copy, CUDA context and
+DataLoader worker budget (`num_workers`). Each mode starts from the run seed.
+Folds and stages stay ordered within a mode. Use a fresh stamp for each run.
+
 The run writes `experiments/<model>/<stamp>-<slug>/`:
 
-- `metrics.csv`: one row per pair per metric, with machine and frequency fields
+- `metrics.<mode>.csv` (including separate baseline files): one row per pair per metric, with machine and frequency fields
 - `metrics_summary.csv`: mean, median, population standard deviation, and
   counts for each model and metric, overall and per machine direction.
   Splits and experimental arms have their own rows. Each valid pair-level
@@ -102,14 +108,16 @@ The run writes `experiments/<model>/<stamp>-<slug>/`:
   show the pooled mean ± population standard deviation across all directions
   and samples. Model labels include the pipeline, split, and arm when needed
   to distinguish multiple evaluations of the same model.
-- `history.csv`: one row per stage per epoch, with train and validation loss
+- `history.<mode>.csv`: one row per stage per epoch, with train and validation loss
 - `checkpoints/`: one `.pt` per trained variant and fold
 - `config.json`, `run.json`: resolved hyperparameters and provenance
 
 Reports are CSV only; no Markdown or JSON metric reports are written.
 
 To summarize an existing run, use
-`python -m perf_pred.training.metrics_summary path/to/metrics.csv`.
+`python -m perf_pred.training.metrics_summary path/to/run_dir`. A single CSV, including a legacy
+`metrics.csv`, is also accepted. The training CLI returns lists of paths in
+`metrics` and `history`.
 
 To freeze a code state for a group meeting, tag the commit
 (`git tag -a exp/<model>-<date>`); the run's `run.json` already records the sha.

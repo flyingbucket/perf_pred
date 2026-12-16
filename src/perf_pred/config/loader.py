@@ -21,6 +21,7 @@ _TRAINING_KEYS = {
     "device",
     "num_workers",
     "threads",
+    "mode_workers",
     "deterministic",
     "batch_size",
     "lr",

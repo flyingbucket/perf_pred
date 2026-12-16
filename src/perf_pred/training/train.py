@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> None:
         json.dumps(
             {
                 "run_dir": str(run_dir),
-                "metrics": str(run_dir / "metrics.csv"),
+                "metrics": sorted(map(str, run_dir.glob("metrics.*.csv"))),
+                "history": sorted(map(str, run_dir.glob("history.*.csv"))),
                 "metrics_summary": str(run_dir / SUMMARY_FILENAME),
                 "metrics_overview": str(run_dir / OVERVIEW_FILENAME),
             }

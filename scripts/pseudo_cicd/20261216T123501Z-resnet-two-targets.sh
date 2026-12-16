@@ -68,6 +68,6 @@ printf 'train_exit_code\t%s\n' "$result" >>"$status"
 if (( result != 0 )); then
     exit "$result"
 fi
-for report in history.csv metrics.csv metrics_summary.csv metrics_overview.csv; do
-    [[ -s "$experiment/$report" ]]
+for report in "$experiment"/{history.*,metrics.*,metrics_summary,metrics_overview}.csv; do
+    [[ -s "$report" ]]
 done

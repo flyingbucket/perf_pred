@@ -327,8 +327,12 @@ def test_resnet_cross_machine_excludes_test_only_machine_from_stats(
         ),
     )
     run_dir = training_run.run(cfg, loaded)
-    assert {row["dst_machine"] for row in _rows(run_dir)} == {"m_holdout"}
-    assert [row["stage"] for row in _rows(run_dir, "history.csv")] == ["pretrain"]
+    assert {row["dst_machine"] for row in _rows(run_dir, "metrics.ranker.csv")} == {
+        "m_holdout"
+    }
+    assert [row["stage"] for row in _rows(run_dir, "history.ranker.csv")] == [
+        "pretrain"
+    ]
     summary = _rows(run_dir, "metrics_summary.csv")
     assert any(row["mode"] == "ranker" and row["scope"] == "overall" for row in summary)
     state = torch.load(run_dir / "checkpoints" / "cross_machine_ranker.pt")
@@ -426,3 +430,33 @@ def test_variants_reject_unknown_or_baseline_names(tmp_path):
         assert "identity" in str(exc)
     else:
         raise AssertionError("baseline must not be trained as a variant")
+
+
+def test_parallel_modes_match_serial_run(tmp_path, monkeypatch):
+    data = _run_data()
+    monkeypatch.setattr(training_run, "load_run_data", lambda *_: data)
+    cfg = _cfg(modes=("scratch", "uniform", "scratch"))
+    cfg.run_root = tmp_path
+    loaded = SimpleNamespace(
+        data=SimpleNamespace(channels=CHANNELS, bins={"probe": TP}),
+        pairing=None,
+        pipeline=staged_cv.Cfg(folds=2, epochs=1),
+    )
+    parallel = training_run.run(replace(cfg, stamp="parallel"), loaded)
+    serial = training_run.run(replace(cfg, stamp="serial", mode_workers=1), loaded)
+    modes = {"scratch", "uniform"}
+    expected = modes | set(get_model(cfg.model).baselines)
+    assert {p.name for p in parallel.glob("metrics.*.csv")} == {
+        f"metrics.{mode}.csv" for mode in expected
+    }
+    assert {p.name for p in parallel.glob("history*.csv")} == {
+        f"history.{mode}.csv" for mode in modes
+    }
+    for mode in expected:
+        rows = _rows(parallel, f"metrics.{mode}.csv")
+        assert {r["mode"] for r in rows} == {mode}
+        assert {r["fold"] for r in rows} == {"0", "1"}
+        assert len(rows) == len(data.pairs) * len({r["metric"] for r in rows})
+    for path in parallel.glob("*.csv"):
+        assert path.read_bytes() == (serial / path.name).read_bytes()
+    assert {r["mode"] for r in _rows(parallel, "metrics_summary.csv")} == expected

@@ -27,6 +27,7 @@ class RunCfg:
     device: str = "cuda"
     num_workers: int = 4
     threads: int = 1
+    mode_workers: int | None = None
     deterministic: bool = True
     batch_size: int = 8
     lr: float = 3e-4
@@ -54,6 +55,10 @@ class RunCfg:
     explicit_model_variants: bool = False
 
     def __post_init__(self) -> None:
+        if self.mode_workers is not None and (
+            type(self.mode_workers) is not int or self.mode_workers < 1
+        ):
+            raise ValueError("mode_workers must be positive")
         if self.ranker_input_mode not in RANKER_INPUT_MODES:
             raise ValueError(f"ranker input_mode must be one of {RANKER_INPUT_MODES}")
         if not isinstance(self.ranker_aux_loss, bool):

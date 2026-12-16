@@ -174,16 +174,21 @@ if pipeline.finetune_pairs:
 provenance = json.loads((experiment / "run.json").read_text())
 assert provenance["git"]["sha"] == expected_sha
 assert not provenance["git"]["dirty"]
-with (experiment / "history.csv").open(newline="") as stream:
-    completed_epochs = defaultdict(list)
-    for row in csv.DictReader(stream):
-        assert math.isfinite(float(row["train_loss"])), row
-        completed_epochs[row["mode"], row["stage"]].append(int(row["epoch"]))
-with (experiment / "metrics.csv").open(newline="") as stream:
-    metrics = defaultdict(list)
-    for row in csv.DictReader(stream):
-        if row["split"] == "test":
-            metrics[row["mode"]].append(row)
+
+def report_rows(table):
+    for path in experiment.glob(f"{table}.*.csv"):
+        with path.open(newline="") as stream:
+            yield from csv.DictReader(stream)
+
+
+completed_epochs = defaultdict(list)
+for row in report_rows("history"):
+    assert math.isfinite(float(row["train_loss"])), row
+    completed_epochs[row["mode"], row["stage"]].append(int(row["epoch"]))
+metrics = defaultdict(list)
+for row in report_rows("metrics"):
+    if row["split"] == "test":
+        metrics[row["mode"]].append(row)
 expected_pairs = {(pair.src, pair.dst) for pair in pipeline.test_pairs}
 for mode in modes:
     for stage, count in stage_epochs.items():

@@ -33,25 +33,38 @@ HISTORY_FIELDS = (
 
 
 class Reporter:
-    """Writes ``metrics.csv`` and ``history.csv``; one open file per table."""
+    """Each worker owns one training history and its assigned metric tables."""
 
-    def __init__(self, run_dir: Path):
+    def __init__(self, run_dir: Path, mode: str | None = None):
+        self.run_dir = run_dir
+        self.mode = mode
+        self._metrics = {}
         with ExitStack() as files:
-            self.metrics_file = files.enter_context(
-                open(run_dir / "metrics.csv", "w", newline="")
-            )
+            self._files = files
+            suffix = f".{mode}" if mode else ""
             self.history_file = files.enter_context(
-                open(run_dir / "history.csv", "w", newline="")
+                open(run_dir / f"history{suffix}.csv", "w", newline="")
             )
-            self.metrics_csv = csv.DictWriter(self.metrics_file, METRIC_FIELDS)
             self.history_csv = csv.DictWriter(self.history_file, HISTORY_FIELDS)
-            self.metrics_csv.writeheader()
             self.history_csv.writeheader()
+            self._metric_writer(mode)
             self._files = files.pop_all()
+
+    def _metric_writer(self, mode: str | None) -> csv.DictWriter:
+        if mode not in self._metrics:
+            suffix = f".{mode}" if mode else ""
+            stream = self._files.enter_context(
+                (self.run_dir / f"metrics{suffix}.csv").open("w", newline="")
+            )
+            writer = csv.DictWriter(stream, METRIC_FIELDS)
+            writer.writeheader()
+            self._metrics[mode] = writer
+        return self._metrics[mode]
 
     def metrics(self, rows: list[dict]) -> None:
         for row in rows:
-            self.metrics_csv.writerow({k: row[k] for k in METRIC_FIELDS})
+            writer = self._metric_writer(row["mode"] if self.mode else None)
+            writer.writerow({k: row[k] for k in METRIC_FIELDS})
 
     def history(self, row: dict) -> None:
         self.history_csv.writerow({k: row[k] for k in HISTORY_FIELDS})

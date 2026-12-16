@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 from torch import Tensor
 
@@ -176,8 +179,46 @@ class RunContext:
         return 2 * len(next(iter(self.data.machines.values())).probe_library)
 
 
+@dataclass(frozen=True)
+class _RunInputs:
+    cfg: RunCfg
+    data_cfg: DataCfg
+    data: RunData
+    pipeline_cfg: Any
+    stats: tuple[np.ndarray, np.ndarray]
+    device: torch.device
+    run_dir: Path
+
+
+def _run_mode(inputs: _RunInputs, mode: str, include_baselines: bool) -> None:
+    # Registry hooks include lambdas, so resolve them inside the spawned process.
+    cfg = replace(inputs.cfg, modes=(mode,))
+    spec = get_model(cfg.model)
+    if not include_baselines:
+        spec = replace(spec, baselines=())
+    torch.set_num_threads(cfg.threads)
+    torch.use_deterministic_algorithms(cfg.deterministic)
+    torch.manual_seed(cfg.seed)
+    reporter = Reporter(inputs.run_dir, mode)
+    try:
+        ctx = RunContext(
+            cfg,
+            inputs.data_cfg,
+            inputs.data,
+            spec,
+            inputs.pipeline_cfg,
+            (torch.from_numpy(inputs.stats[0]), torch.from_numpy(inputs.stats[1])),
+            inputs.device,
+            inputs.run_dir,
+            reporter,
+        )
+        get_pipeline(cfg.pipeline).run(ctx)
+    finally:
+        reporter.close()
+
+
 def run(cfg: RunCfg, loaded: LoadedConfig) -> Path:
-    """Load data, build the reporter, dispatch one pipeline."""
+    """Load and pair once, dispatch independent modes, then summarize the run."""
     spec = get_model(cfg.model)
     pipeline = get_pipeline(cfg.pipeline or spec.default_pipeline)
     if pipeline.name not in spec.allowed_pipelines:
@@ -186,12 +227,10 @@ def run(cfg: RunCfg, loaded: LoadedConfig) -> Path:
             f"allowed: {sorted(spec.allowed_pipelines)}"
         )
     cfg.pipeline = pipeline.name
-    _variants(cfg, spec)
+    variants = _variants(cfg, spec)
     device = runner.resolve(cfg.device)
-    torch.set_num_threads(cfg.threads)
-    torch.use_deterministic_algorithms(cfg.deterministic)
     run_dir = run_path(cfg.run_root, cfg.model, cfg.slug, cfg.stamp or default_stamp())
-    (run_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
+    (run_dir / "checkpoints").mkdir(parents=True, exist_ok=False)
     write_config_snapshot(run_dir, cfg)
     write_run_meta(run_dir, cfg, cfg.config_file)
     data = load_run_data(loaded.data, loaded.pairing, spec.target_probe_library)
@@ -203,20 +242,31 @@ def run(cfg: RunCfg, loaded: LoadedConfig) -> Path:
             for name, machine in data.machines.items()
             if name in training_machines
         }
-    ctx = RunContext(
-        cfg=cfg,
-        data_cfg=loaded.data,
-        data=data,
-        spec=spec,
-        pipeline_cfg=loaded.pipeline,
-        stats=fit_static_stats(stats_machines),
-        device=device,
-        run_dir=run_dir,
-        reporter=Reporter(run_dir),
+    # Copy the two small CPU vectors with the NumPy data, avoiding tensor IPC.
+    mean, std = fit_static_stats(stats_machines)
+    inputs = _RunInputs(
+        cfg,
+        loaded.data,
+        data,
+        loaded.pipeline,
+        (mean.numpy(), std.numpy()),
+        device,
+        run_dir,
     )
-    try:
-        pipeline.run(ctx)
-    finally:
-        ctx.reporter.close()
-    summarize_metrics(run_dir / "metrics.csv")
+    workers = min(cfg.mode_workers or len(variants), len(variants))
+    # Only the first mode evaluates the shared baselines, once per split/fold.
+    if workers == 1:
+        for index, variant in enumerate(variants):
+            _run_mode(inputs, variant.name, index == 0)
+    else:
+        with ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("spawn")
+        ) as pool:
+            futures = [
+                pool.submit(_run_mode, inputs, variant.name, index == 0)
+                for index, variant in enumerate(variants)
+            ]
+            for future in futures:
+                future.result()
+    summarize_metrics(run_dir)
     return run_dir

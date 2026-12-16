@@ -136,10 +136,15 @@ from pathlib import Path
 
 cfg, experiment, epochs = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
 modes = tomllib.loads(cfg.read_text())["training"]["modes"]
-with (experiment / "history.csv").open(newline="") as stream:
-    history = Counter((row["mode"], row["stage"]) for row in csv.DictReader(stream))
-with (experiment / "metrics.csv").open(newline="") as stream:
-    metrics = list(csv.DictReader(stream))
+
+def report_rows(table):
+    for path in experiment.glob(f"{table}.*.csv"):
+        with path.open(newline="") as stream:
+            yield from csv.DictReader(stream)
+
+
+history = Counter((row["mode"], row["stage"]) for row in report_rows("history"))
+metrics = list(report_rows("metrics"))
 expected_pairs = {
     (pair["src"], pair["dst"])
     for pair in tomllib.loads(cfg.read_text())["training"]["cross_machine"]["test_pairs"]
