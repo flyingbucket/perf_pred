@@ -42,8 +42,8 @@ export PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}"
     "$python" -c 'import pytest, torch; print(f"pytest={pytest.__version__} torch={torch.__version__}")'
 } >"$logs/environment.log" 2>&1
 
-printf 'command\t.venv/bin/python -m pytest -q\ntest_log\t%s\n' "$logs/test.log" >>"$status"
+printf 'command\t.venv/bin/python -m pytest -q tests\ntest_log\t%s\n' "$logs/test.log" >>"$status"
 result=0
-"$python" -m pytest -q >"$logs/test.log" 2>&1 || result=$?
+"$python" -m pytest -q tests >"$logs/test.log" 2>&1 || result=$?
 printf 'pytest_exit_code\t%s\n' "$result" >>"$status"
 exit "$result"
