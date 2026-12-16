@@ -6,11 +6,13 @@ import argparse
 import csv
 import math
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from statistics import mean, median, pstdev
 from tempfile import NamedTemporaryFile
 
 SUMMARY_FILENAME = "metrics_summary.csv"
+OVERVIEW_FILENAME = "metrics_overview.csv"
 GROUP_FIELDS = (
     "pipeline",
     "split",
@@ -24,11 +26,34 @@ GROUP_FIELDS = (
 STAT_FIELDS = ("n", "n_nonfinite", "mean", "median", "std")
 
 
+def _write_csv(path: Path, rows: Iterable[Sequence[object]]) -> None:
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False
+        ) as stream:
+            temporary_path = Path(stream.name)
+            csv.writer(stream).writerows(rows)
+        temporary_path.replace(path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
 def summarize_metrics(source: Path, output: Path | None = None) -> Path:
-    """Pool rows across workloads, frequencies and folds within each group."""
+    """Write the detailed summary and model-by-metric overview side by side."""
     output = output if output is not None else source.with_name(SUMMARY_FILENAME)
-    if source.resolve() == output.resolve():
-        raise ValueError("metrics input and summary output must be different files")
+    overview_name = (
+        OVERVIEW_FILENAME
+        if output.name == SUMMARY_FILENAME
+        else f"{output.stem}_overview.csv"
+    )
+    overview = output.with_name(overview_name)
+    if (
+        source.resolve() in (output.resolve(), overview.resolve())
+        or output.resolve() == overview.resolve()
+    ):
+        raise ValueError("metrics input, summary and overview must be different files")
 
     values: dict[tuple[str, ...], list[float]] = defaultdict(list)
     nonfinite: Counter[tuple[str, ...]] = Counter()
@@ -62,29 +87,38 @@ def summarize_metrics(source: Path, output: Path | None = None) -> Path:
     def ordering(key: tuple[str, ...]) -> tuple:
         return (*key[:4], key[4] != "overall", *key[5:])
 
-    temporary_path = None
-    try:
-        with NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="", dir=output.parent, delete=False
-        ) as stream:
-            temporary_path = Path(stream.name)
-            writer = csv.writer(stream)
-            writer.writerow((*GROUP_FIELDS, *STAT_FIELDS))
-            for key in sorted(values.keys() | nonfinite.keys(), key=ordering):
-                samples = values.get(key, [])
-                stats = (
-                    tuple(
-                        f"{stat:.8g}"
-                        for stat in (mean(samples), median(samples), pstdev(samples))
-                    )
-                    if samples
-                    else ("", "", "")
-                )
-                writer.writerow((*key, len(samples), nonfinite[key], *stats))
-        temporary_path.replace(output)
-    finally:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
+    summary_rows: list[tuple[object, ...]] = [(*GROUP_FIELDS, *STAT_FIELDS)]
+    by_model: dict[tuple[str, ...], dict[str, str]] = defaultdict(dict)
+    metric_names: set[str] = set()
+    for key in sorted(values.keys() | nonfinite.keys(), key=ordering):
+        samples = values.get(key, [])
+        avg, middle, std = (
+            tuple(
+                f"{stat:.8g}"
+                for stat in (mean(samples), median(samples), pstdev(samples))
+            )
+            if samples
+            else ("", "", "")
+        )
+        summary_rows.append((*key, len(samples), nonfinite[key], avg, middle, std))
+        pipeline, split, arm, metric, scope, _, _, model = key
+        if scope == "overall":
+            metric_names.add(metric)
+            by_model[model, pipeline, split, arm][metric] = (
+                f"{avg} ± {std}" if samples else ""
+            )
+
+    metrics = sorted(metric_names)
+    model_counts = Counter(key[0] for key in by_model)
+    overview_rows = [("model", *metrics)]
+    for (model, pipeline, split, arm), cells in sorted(by_model.items()):
+        label = model
+        if model_counts[model] > 1:
+            label = f"{model} [{pipeline}/{split}/{arm}]"
+        overview_rows.append((label, *(cells.get(metric, "") for metric in metrics)))
+
+    _write_csv(output, summary_rows)
+    _write_csv(overview, overview_rows)
     return output
 
 
@@ -97,7 +131,7 @@ def main() -> None:
         "-o",
         "--output",
         type=Path,
-        help="Output path (default: metrics_summary.csv next to the input)",
+        help="Detailed summary path (default: metrics_summary.csv next to the input)",
     )
     args = parser.parse_args()
     print(summarize_metrics(args.metrics, args.output))

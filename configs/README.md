@@ -96,6 +96,10 @@ The run writes `experiments/<model>/<stamp>-<slug>/`:
   counts for each model and metric, overall and per machine direction.
   Splits and experimental arms have their own rows. Each valid pair-level
   metric has equal weight, and non-finite values are counted separately.
+- `metrics_overview.csv`: one row per model and one column per metric. Cells
+  show the pooled mean ± population standard deviation across all directions
+  and samples. Model labels include the pipeline, split, and arm when needed
+  to distinguish multiple evaluations of the same model.
 - `history.csv`: one row per stage per epoch, with train and validation loss
 - `checkpoints/`: one `.pt` per trained variant and fold
 - `config.json`, `run.json`: resolved hyperparameters and provenance
