@@ -290,6 +290,8 @@ def test_resnet_cross_machine_excludes_test_only_machine_from_stats(
     run_dir = training_run.run(cfg, loaded)
     assert {row["dst_machine"] for row in _rows(run_dir)} == {"m_holdout"}
     assert [row["stage"] for row in _rows(run_dir, "history.csv")] == ["pretrain"]
+    summary = _rows(run_dir, "metrics_summary.csv")
+    assert any(row["mode"] == "ranker" and row["scope"] == "overall" for row in summary)
     state = torch.load(run_dir / "checkpoints" / "cross_machine_ranker.pt")
     assert state["aux"]
     torch.testing.assert_close(

@@ -26,6 +26,7 @@ from perf_pred.models.static import fit_static_stats
 from perf_pred.models.variants import Variant
 from perf_pred.pairing import PairingCfg, pair_all
 from perf_pred.training import runner
+from perf_pred.training.metrics_summary import summarize_metrics
 from perf_pred.training.pipelines import get_pipeline
 from perf_pred.training.runner import Env
 
@@ -217,4 +218,5 @@ def run(cfg: RunCfg, loaded: LoadedConfig) -> Path:
         pipeline.run(ctx)
     finally:
         ctx.reporter.close()
+    summarize_metrics(run_dir / "metrics.csv")
     return run_dir

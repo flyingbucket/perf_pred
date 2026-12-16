@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from perf_pred.config import RunCfg, build_cfg, load_experiment
+from perf_pred.training.metrics_summary import SUMMARY_FILENAME
 from perf_pred.training.run import run
 
 
@@ -49,7 +50,13 @@ def main(argv: list[str] | None = None) -> None:
         _override_epochs(loaded, args.epochs)
     run_dir = run(cfg, loaded)
     print(
-        json.dumps({"run_dir": str(run_dir), "metrics": str(run_dir / "metrics.csv")})
+        json.dumps(
+            {
+                "run_dir": str(run_dir),
+                "metrics": str(run_dir / "metrics.csv"),
+                "metrics_summary": str(run_dir / SUMMARY_FILENAME),
+            }
+        )
     )
 
 

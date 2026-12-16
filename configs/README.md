@@ -92,11 +92,18 @@ and learns attention over the available frequency tokens.
 The run writes `experiments/<model>/<stamp>-<slug>/`:
 
 - `metrics.csv`: one row per pair per metric, with machine and frequency fields
+- `metrics_summary.csv`: mean, median, population standard deviation, and
+  counts for each model and metric, overall and per machine direction.
+  Splits and experimental arms have their own rows. Each valid pair-level
+  metric has equal weight, and non-finite values are counted separately.
 - `history.csv`: one row per stage per epoch, with train and validation loss
 - `checkpoints/`: one `.pt` per trained variant and fold
 - `config.json`, `run.json`: resolved hyperparameters and provenance
 
 Reports are CSV only; no Markdown or JSON metric reports are written.
+
+To summarize an existing run, use
+`python -m perf_pred.training.metrics_summary path/to/metrics.csv`.
 
 To freeze a code state for a group meeting, tag the commit
 (`git tag -a exp/<model>-<date>`); the run's `run.json` already records the sha.
