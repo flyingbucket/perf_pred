@@ -48,6 +48,7 @@ class RunCfg:
     stem_channels: int = 32
     probe_hidden: int = 24
 
+    shape_fraction: float = 0.0
     ranker_input_mode: str = "raw"
     ranker_aux_loss: bool = False
     ranker_cosine_margin: float = 0.2
@@ -55,6 +56,8 @@ class RunCfg:
     explicit_model_variants: bool = False
 
     def __post_init__(self) -> None:
+        if not 0 <= self.shape_fraction < 1:
+            raise ValueError("shape_fraction must be in [0, 1)")
         if self.mode_workers is not None and (
             type(self.mode_workers) is not int or self.mode_workers < 1
         ):

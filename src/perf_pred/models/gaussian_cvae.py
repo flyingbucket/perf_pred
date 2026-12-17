@@ -53,6 +53,7 @@ class GaussianCurve:
 class GaussianCVAE(ProgressResNet):
     def __init__(self, channels):
         super().__init__(channels)
+        self.phase = "joint"
         self.channels = channels
         self.dispersion = nn.Conv1d(WIDTH, channels, 1)
         self.loading = nn.Conv1d(WIDTH, channels * LATENT, 1)
@@ -114,10 +115,28 @@ def _forward(model, aux, batch, mode):
 
 
 def _objective(model, aux, batch, mode, beta):
-    collect = mode == "ranker" and aux is not None and aux.use_aux_loss
+    collect = (
+        model.phase != "amplitude"
+        and mode == "ranker"
+        and aux is not None
+        and aux.use_aux_loss
+    )
     curve, h, _, tokens = model.distribution(batch, aux, mode, collect)
     target_shape, center, scale = standardize(batch.gr)
     mean, var = curve.moments()
+    location = F.smooth_l1_loss(
+        torch.asinh(curve.center / 1e-6), torch.asinh(center / 1e-6)
+    )
+    spread = F.smooth_l1_loss(curve.scale.log(), scale.log())
+    err = (mean.clamp_min(0).log1p() - batch.gr.log1p()).flatten(1)
+    reconstruction = torch.linalg.vector_norm(err, dim=1).mean() / math.sqrt(
+        err.size(1)
+    )
+    amplitude_loss = location + spread + reconstruction
+    if model.phase == "amplitude":
+        return amplitude_loss, tokens
+    if model.phase == "shape":
+        amplitude_loss = 0.0
     if model.training:
         mu, logstd = model.posterior(torch.cat([h, target_shape], 1)).chunk(2, -1)
         logstd = logstd.clamp(-4, 3)
@@ -144,15 +163,29 @@ def _objective(model, aux, batch, mode, beta):
         noise = var.sqrt() / curve.scale
         kl = 0.0
     nll = (noise.log() + 0.5 * ((target_shape - shape) / noise).square()).mean()
-    location = F.smooth_l1_loss(
-        torch.asinh(curve.center / 1e-6), torch.asinh(center / 1e-6)
-    )
-    spread = F.smooth_l1_loss(curve.scale.log(), scale.log())
-    err = (mean.clamp_min(0).log1p() - batch.gr.log1p()).flatten(1)
-    reconstruction = torch.linalg.vector_norm(err, dim=1).mean() / math.sqrt(
-        err.size(1)
-    )
-    return nll + beta * kl + location + spread + reconstruction, tokens
+    return nll + beta * kl + amplitude_loss, tokens
+
+
+def _phases(model, aux, epochs, cfg):
+    if not cfg.shape_fraction or epochs < 2:
+        yield "", epochs
+        return
+    shape_epochs = max(1, min(epochs - 1, round(epochs * cfg.shape_fraction)))
+    model.phase = "shape"
+    model.amplify.requires_grad_(False)
+    try:
+        yield model.phase, shape_epochs
+        model.phase = "amplitude"
+        model.requires_grad_(False)
+        model.amplify.requires_grad_(True)
+        if aux is not None:
+            aux.requires_grad_(False)
+        yield model.phase, epochs - shape_epochs
+    finally:
+        model.phase = "joint"
+        model.requires_grad_(True)
+        if aux is not None:
+            aux.requires_grad_(True)
 
 
 GAUSSIAN_CVAE_SPEC = replace(
@@ -162,4 +195,5 @@ GAUSSIAN_CVAE_SPEC = replace(
     forward=_forward,
     training_forward=None,
     batch_objective=_objective,
+    fit_phases=_phases,
 )

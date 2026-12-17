@@ -50,7 +50,7 @@ _AUX_KEYS = {
     "aux_coef": "aux_coef",
 }
 _RANKER_KEYS = {"input_mode": "ranker_input_mode"}
-_MODEL_KEYS = _BACKBONE_KEYS | _AUX_KEYS.keys() | {"name"}
+_MODEL_KEYS = _BACKBONE_KEYS | _AUX_KEYS.keys() | {"name", "shape_fraction"}
 
 
 def _table(value: Any, name: str, keys: AbstractSet[str]) -> dict[str, Any]:
@@ -66,6 +66,8 @@ def _model_params(
 ) -> dict[str, Any]:
     resnet = name in {"resnet-film", "resnet_sep", "gaussian_cvae"}
     backbone_keys = _BACKBONE_KEYS | (_AUX_KEYS.keys() if resnet else set())
+    if name == "gaussian_cvae":
+        backbone_keys |= {"shape_fraction"}
     backbone = _table(backbone, f"{prefix}.backbone", backbone_keys)
     # Accept the earlier grouped layout as well as the new backbone settings.
     legacy_aux = _AUX_KEYS if resnet else {"aux_coef": "aux_coef"}

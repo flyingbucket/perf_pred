@@ -224,6 +224,44 @@ def fit(
         seed=env.cfg.seed if seed is None else seed,
         num_workers=env.cfg.num_workers,
     )
+    phases = (
+        spec.fit_phases(model, aux, epochs, env.cfg)
+        if spec.fit_phases
+        else [("", epochs)]
+    )
+    for phase, count in phases:
+        _fit_phase(
+            env,
+            spec,
+            model,
+            aux,
+            variant,
+            data,
+            count,
+            lr,
+            f"{stage}/{phase}" if phase else stage,
+            arm,
+            fold,
+            val_pairs,
+            patience,
+        )
+
+
+def _fit_phase(
+    env,
+    spec,
+    model,
+    aux,
+    variant,
+    data,
+    epochs,
+    lr,
+    stage,
+    arm,
+    fold,
+    val_pairs,
+    patience,
+):
     opt = _optimizer(spec, model, aux, env.cfg.weight_decay, lr or env.cfg.lr)
     best, state, wait = None, None, 0
     for epoch in range(epochs):

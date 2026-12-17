@@ -143,3 +143,8 @@ zero pooled denominator gives an empty score. Detailed rows include channel
 names. For macro rows, the reported standard deviation describes per-pair
 contributions using the same pooled reference and valid-pair weights as the
 mean. Historical four-metric CSVs can still be summarized.
+
+In the CVAE backbone, `shape_fraction = 0.5` spends half the epochs fitting
+standardized shapes, then restores the best validation state and trains only
+the affine amplitude head. Zero selects joint training. A single-epoch smoke
+run uses the joint objective. Epoch indices restart in each named phase.

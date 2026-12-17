@@ -28,7 +28,13 @@ def read(name):
         return list(csv.DictReader(f))
 for mode in modes:
     history = read(f"history.{mode}.csv")
-    assert len(history)==cfg["training"]["cross_machine"]["epochs"]
+    epochs = cfg["training"]["cross_machine"]["epochs"]
+    assert len(history) == epochs
+    variant = next(v for v in cfg["model"] if v["variant_name"] == mode)
+    fraction = variant["backbone"].get("shape_fraction", 0.)
+    if fraction and epochs > 1:
+        first = max(1,min(epochs-1,round(epochs*fraction)))
+        assert [r["stage"] for r in history] == ["train/shape"]*first + ["train/amplitude"]*(epochs-first)
     assert all(math.isfinite(float(r[k])) for r in history for k in ("train_loss","val_loss"))
     assert (root/"checkpoints"/f"cross_machine_{mode}.pt").stat().st_size
 overview = read("metrics_overview.csv")

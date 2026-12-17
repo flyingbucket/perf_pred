@@ -265,3 +265,20 @@ def test_cvae_inference_uses_only_source_and_samples_positive_variance():
     del batch.gr
     pred, _ = spec.forward(model, aux, batch, "ranker")
     torch.testing.assert_close(pred, mean.clamp_min(0).log1p())
+
+
+def test_gaussian_phases_freeze_shape_and_ranker_during_amplification():
+    spec = get_model("gaussian_cvae")
+    model = spec.build(_cfg(), spec.variants["ranker"], C)
+    aux = spec.build_aux(_cfg(), spec.variants["ranker"], 0, C)
+    phases = spec.fit_phases(model, aux, 5, SimpleNamespace(shape_fraction=0.4))
+    assert next(phases) == ("shape", 2)
+    assert (
+        not model.amplify[-1].weight.requires_grad and model.prior.weight.requires_grad
+    )
+    assert next(phases) == ("amplitude", 3)
+    assert (
+        model.amplify[-1].weight.requires_grad and not model.prior.weight.requires_grad
+    )
+    assert not any(p.requires_grad for p in aux.parameters())
+    assert list(phases) == [] and model.phase == "joint"

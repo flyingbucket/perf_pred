@@ -24,27 +24,27 @@ warmup_epochs = 2
 
 [[model]]
 variant_name = "scratch"
-backbone = { name = "gaussian_cvae", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+backbone = { name = "gaussian_cvae", shape_fraction = 0.5, aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
 ranker = { mode = "scratch", input_mode = "raw" }
 
 [[model]]
 variant_name = "uniform"
-backbone = { name = "gaussian_cvae", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+backbone = { name = "gaussian_cvae", shape_fraction = 0.5, aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
 ranker = { mode = "uniform", input_mode = "raw" }
 
 [[model]]
 variant_name = "ranker-raw"
-backbone = { name = "gaussian_cvae", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+backbone = { name = "gaussian_cvae", shape_fraction = 0.5, aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
 ranker = { mode = "ranker", input_mode = "raw" }
 
 [[model]]
 variant_name = "ranker-concat"
-backbone = { name = "gaussian_cvae", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+backbone = { name = "gaussian_cvae", shape_fraction = 0.5, aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
 ranker = { mode = "ranker", input_mode = "concat" }
 
 [[model]]
 variant_name = "ranker-concat-cosine"
-backbone = { name = "gaussian_cvae", aux_loss = true, aux_coef = 0.1, cosine_margin = 0.2 }
+backbone = { name = "gaussian_cvae", shape_fraction = 0.5, aux_loss = true, aux_coef = 0.1, cosine_margin = 0.2 }
 ranker = { mode = "ranker", input_mode = "concat" }
 
 [data]

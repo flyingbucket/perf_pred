@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -52,3 +52,5 @@ class ModelSpec:
     prediction_loss: Callable[[Tensor, Tensor, float], Tensor] | None = None
     #: Optional objective needing latent statistics in addition to point predictions.
     batch_objective: Callable[..., tuple[Tensor, Any]] | None = None
+    #: Configure trainable parameters before yielding each phase and its epoch budget.
+    fit_phases: Callable[..., Iterator[tuple[str, int]]] | None = None
