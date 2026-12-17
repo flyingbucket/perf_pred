@@ -16,7 +16,7 @@ export CUDA_VISIBLE_DEVICES="$gpu" PYTHONPATH="$root/src" OMP_NUM_THREADS=1
 py=.venv/bin/python
 config=configs/resnet_sep/cross_machine_x86_magi_two_targets.toml
 [[ -x $py && -r $config && -d data/PerfCount_processed && -d data/machines && -w experiments ]]
-"$py" -m pytest -q >"$out/pytest.log" 2>&1
+"$py" -m pytest -q tests >"$out/pytest.log" 2>&1
 "$py" -u -m perf_pred.training.train --config "$config" --stamp "$id" >"$out/train.log" 2>&1
 "$py" - "$exp" "$config" <<'PY'
 import csv
