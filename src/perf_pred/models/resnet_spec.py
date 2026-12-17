@@ -9,11 +9,10 @@ from perf_pred.models.spec import ModelSpec, Prediction
 from perf_pred.models.variants import CNN_BASELINES, CNN_TRAINED_VARIANTS, CNN_VARIANTS
 
 
-def _predict(model, aux, batch, mode: str, *, collect_tokens: bool = False):
+def probe_context(program, aux, batch, mode: str, *, collect_tokens=False):
     pair_freqs = batch.x.new_tensor(
         [(pair.src_freq_float, pair.dst_freq_float) for pair in batch.pairs]
     )
-    program = model.encode_program(batch.x)
     probe, weights = None, None
     tokens = []
     if mode != "off" and aux is not None:
@@ -24,6 +23,14 @@ def _predict(model, aux, batch, mode: str, *, collect_tokens: bool = False):
             uniform=mode == "uniform",
             collect_tokens=collect_tokens,
         )
+    return pair_freqs, probe, weights, tokens
+
+
+def _predict(model, aux, batch, mode: str, *, collect_tokens: bool = False):
+    program = model.encode_program(batch.x)
+    pair_freqs, probe, weights, tokens = probe_context(
+        program, aux, batch, mode, collect_tokens=collect_tokens
+    )
     delta = model(program, batch.src_static, batch.dst_static, pair_freqs, probe)
     return reconstruct(batch.x, delta), weights, tokens
 

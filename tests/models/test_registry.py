@@ -54,7 +54,7 @@ def _batch(l: int = 4, t: int = 32) -> SimpleNamespace:
 
 
 def test_models_are_registered():
-    assert set(MODELS) == {"transformer", "cnn-film", "resnet-film"}
+    assert set(MODELS) == {"transformer", "cnn-film", "resnet-film", "resnet_sep"}
     assert MODELS["transformer"].allowed_pipelines == frozenset(
         {"staged_cv", "cross_machine", "mixed_pretrain"}
     )
@@ -194,3 +194,24 @@ def test_resnet_cosine_loss_uses_same_frequency_tokens():
     assert spec.aux_loss(aux, None, [], "ranker") is None
     aux.use_aux_loss = False
     assert spec.aux_loss(aux, None, signal, "ranker") is None
+
+
+def test_separated_resnet_preserves_mass_and_trains_on_silent_channels():
+    spec = get_model("resnet_sep")
+    model = spec.build(_cfg(), spec.variants["scratch"], C)
+    batch = _batch()
+    batch.x = batch.x.abs()
+    batch.x[:, 0] = 0
+    batch.gr[:, 1] = 0
+    logged, _ = spec.forward(model, None, batch, "off")
+    expected = batch.x.expm1().mean(-1).clamp_min(1e-8)
+    torch.testing.assert_close(logged.expm1().mean(-1), expected)
+    with torch.no_grad():
+        model.rate_head.weight.normal_()
+    reshaped, _ = spec.forward(model, None, batch, "off")
+    torch.testing.assert_close(reshaped.expm1().mean(-1), expected)
+    loss = spec.prediction_loss(reshaped, batch.gr, 0.1)
+    loss.backward()
+    for head in (model.amplitude[-1], model.rate_head):
+        assert torch.isfinite(head.weight.grad).all()
+        assert head.weight.grad.abs().sum() > 0

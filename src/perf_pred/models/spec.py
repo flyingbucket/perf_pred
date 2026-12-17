@@ -48,3 +48,5 @@ class ModelSpec:
     target_probe_library: bool = False
     #: Optional training forward that supplies a different signal to aux_loss.
     training_forward: Callable[..., tuple[Tensor, Any]] | None = None
+    #: Optional family-specific objective on predicted log1p and target raw rates.
+    prediction_loss: Callable[[Tensor, Tensor, float], Tensor] | None = None

@@ -64,13 +64,12 @@ def _table(value: Any, name: str, keys: AbstractSet[str]) -> dict[str, Any]:
 def _model_params(
     name: str, backbone: dict, ranker_value: Any, prefix: str
 ) -> dict[str, Any]:
-    backbone_keys = _BACKBONE_KEYS | (
-        _AUX_KEYS.keys() if name == "resnet-film" else set()
-    )
+    resnet = name in {"resnet-film", "resnet_sep"}
+    backbone_keys = _BACKBONE_KEYS | (_AUX_KEYS.keys() if resnet else set())
     backbone = _table(backbone, f"{prefix}.backbone", backbone_keys)
     # Accept the earlier grouped layout as well as the new backbone settings.
-    legacy_aux = _AUX_KEYS if name == "resnet-film" else {"aux_coef": "aux_coef"}
-    ranker_keys = (_RANKER_KEYS if name == "resnet-film" else {}) | legacy_aux
+    legacy_aux = _AUX_KEYS if resnet else {"aux_coef": "aux_coef"}
+    ranker_keys = (_RANKER_KEYS if resnet else {}) | legacy_aux
     ranker = _table(ranker_value, f"{prefix}.ranker", ranker_keys.keys())
     if duplicate := backbone.keys() & ranker.keys():
         raise ValueError(f"[{prefix}] repeats parameters {sorted(duplicate)}")
