@@ -456,7 +456,9 @@ def test_parallel_modes_match_serial_run(tmp_path, monkeypatch):
         rows = _rows(parallel, f"metrics.{mode}.csv")
         assert {r["mode"] for r in rows} == {mode}
         assert {r["fold"] for r in rows} == {"0", "1"}
-        assert len(rows) == len(data.pairs) * len({r["metric"] for r in rows})
+        assert len(rows) == len(data.pairs) * len(
+            {(r["metric"], r["channel"]) for r in rows}
+        )
     for path in parallel.glob("*.csv"):
         assert path.read_bytes() == (serial / path.name).read_bytes()
     assert {r["mode"] for r in _rows(parallel, "metrics_summary.csv")} == expected

@@ -65,7 +65,7 @@ for mode in sorted(modes | {"identity", "affine"}):
     metrics = rows(f"metrics.{mode}.csv")
     assert metrics, mode
     for row in metrics:
-        assert math.isfinite(float(row["value"])), (mode, row["metric"], row["value"])
+        assert (math.isfinite(float(row["value"])) or (row.get("channel") and float(row["denominator"]) == 0 and math.isfinite(float(row["numerator"])))), (mode, row["metric"], row["value"])
 assert len(rows("metrics_overview.csv")) == len(modes) + 2
 print(f"{stage}: {len(modes)} trained modes, {epochs} epochs per mode, finite metrics")
 PY

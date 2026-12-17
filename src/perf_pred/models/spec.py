@@ -50,3 +50,5 @@ class ModelSpec:
     training_forward: Callable[..., tuple[Tensor, Any]] | None = None
     #: Optional family-specific objective on predicted log1p and target raw rates.
     prediction_loss: Callable[[Tensor, Tensor, float], Tensor] | None = None
+    #: Optional objective needing latent statistics in addition to point predictions.
+    batch_objective: Callable[..., tuple[Tensor, Any]] | None = None

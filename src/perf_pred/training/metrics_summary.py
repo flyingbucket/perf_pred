@@ -64,6 +64,7 @@ def summarize_metrics(source: Path, output: Path | None = None) -> Path:
         raise ValueError("metrics input, summary and overview must be different files")
 
     values: dict[tuple[str, ...], list[float]] = defaultdict(list)
+    components = defaultdict(lambda: defaultdict(list))
     nonfinite: Counter[tuple[str, ...]] = Counter()
     for path in sources:
         with path.open(newline="", encoding="utf-8-sig") as stream:
@@ -88,7 +89,11 @@ def summarize_metrics(source: Path, output: Path | None = None) -> Path:
                 if src and dst:
                     keys.append((*group, "direction", src, dst, row["mode"]))
                 for key in keys:
-                    if math.isfinite(value):
+                    if row.get("channel"):
+                        components[key][row["channel"]].append(
+                            (float(row["numerator"]), float(row["denominator"]))
+                        )
+                    elif math.isfinite(value):
                         values[key].append(value)
                     else:
                         nonfinite[key] += 1
@@ -111,6 +116,57 @@ def summarize_metrics(source: Path, output: Path | None = None) -> Path:
         )
         summary_rows.append((*key, len(samples), nonfinite[key], avg, middle, std))
         pipeline, split, arm, metric, scope, _, _, model = key
+        if scope == "overall":
+            metric_names.add(metric)
+            by_model[model, pipeline, split, arm][metric] = (
+                f"{avg} ± {std}" if samples else ""
+            )
+
+    # Each channel ratio uses the common evaluation-group reference. For the
+    # macro row, scale per-pair contributions so their mean is the macro ratio.
+    for key, channels in sorted(components.items(), key=lambda item: ordering(item[0])):
+        metric = key[3]
+        # Drop the same nonfinite pairs from every channel in this macro score.
+        finite_pairs = [
+            all(math.isfinite(a) and math.isfinite(b) for a, b in group)
+            for group in zip(*channels.values(), strict=True)
+        ]
+        invalid = len(finite_pairs) - sum(finite_pairs)
+        contributions = []
+        for channel, parts in sorted(channels.items()):
+            parts = [part for part, ok in zip(parts, finite_pairs, strict=True) if ok]
+            n = len(parts)
+            denominator = sum(b for _, b in parts)
+            defined = denominator > 0
+            estimate = sum(a for a, _ in parts) / denominator if defined else None
+            summary_rows.append(
+                (
+                    *key[:3],
+                    f"{metric}/{channel}",
+                    *key[4:],
+                    n,
+                    invalid,
+                    "" if estimate is None else f"{estimate:.8g}",
+                    "",
+                    "",
+                )
+            )
+            if defined:
+                contributions.append([a * n / denominator for a, _ in parts])
+        samples = [mean(vals) for vals in zip(*contributions, strict=True)]
+        avg = f"{mean(samples):.8g}" if samples else ""
+        std = f"{pstdev(samples):.8g}" if samples else ""
+        summary_rows.append(
+            (
+                *key,
+                len(samples),
+                invalid,
+                avg,
+                f"{median(samples):.8g}" if samples else "",
+                std,
+            )
+        )
+        pipeline, split, arm, _, scope, _, _, model = key
         if scope == "overall":
             metric_names.add(metric)
             by_model[model, pipeline, split, arm][metric] = (

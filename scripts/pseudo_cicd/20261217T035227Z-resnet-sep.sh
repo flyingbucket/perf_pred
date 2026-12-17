@@ -36,7 +36,7 @@ for mode in cfg["modes"]:
 for mode in [*cfg["modes"], "identity", "affine"]:
     with (root / f"metrics.{mode}.csv").open() as stream:
         rows = list(csv.DictReader(stream))
-    assert len(rows) == 410 * 4
-    assert all(row["split"] == "test" and math.isfinite(float(row["value"])) for row in rows)
+    assert sum(not r.get("channel") for r in rows) == 410 * 4
+    assert all(row["split"] == "test" and (math.isfinite(float(row["value"])) or (row.get("channel") and float(row["denominator"]) == 0 and math.isfinite(float(row["numerator"])))) for row in rows)
 print((root / "metrics_overview.csv").read_text())
 PY

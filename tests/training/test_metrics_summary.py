@@ -40,3 +40,39 @@ def test_summary_pools_pairs_and_keeps_arms_and_directions_separate(tmp_path):
     pooled = by_model["uniform [mixed_pretrain/test/pretrain]"]
     assert (pooled["kl"], pooled["rmse"]) == ("0.25 ± 0", "3 ± 1.6329932")
     assert by_model["uniform [mixed_pretrain/test/no_pretrain]"]["kl"] == ""
+
+
+def test_new_metrics_pool_channel_denominators_and_keep_silent_errors(tmp_path):
+    from perf_pred.training.channel_metrics import channel_rows
+    import torch
+
+    source = tmp_path / "metrics.csv"
+    rows = []
+    # Channel A: sum RMSE / sum target RMS = (2+0)/4. B: 1.
+    for p, t in (([[2.0], [0.0]], [[0.0], [1.0]]), ([[4.0], [0.0]], [[4.0], [2.0]])):
+        rows.extend(
+            dict(mode="m", **row)
+            for row in channel_rows(torch.tensor(p), torch.tensor(t), ["a", "b"])
+        )
+    with source.open("w") as f:
+        writer = csv.DictWriter(f, list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    summary = summarize_metrics(source)
+    with summary.open() as f:
+        scores = {row["metric"]: row["mean"] for row in csv.DictReader(f)}
+    assert float(scores["macro_nrmse"]) == 0.75
+    assert float(scores["amplitude_wape"]) == 0.75
+    assert float(scores["silent_target_pred_mean/a"]) == 2
+    assert float(scores["one_silent_fraction"]) == 0.75
+    assert scores["shape_w1/b"] == ""
+
+
+def test_shape_w1_counts_progress_distance():
+    import torch
+    from perf_pred.training.channel_metrics import channel_rows
+
+    p = torch.tensor([[1.0, 0.0, 0.0]])
+    t = torch.tensor([[0.0, 2.0, 0.0]])
+    rows = {r["metric"]: r for r in channel_rows(p, t, ["a"])}
+    assert rows["shape_w1"]["value"] == 0.5

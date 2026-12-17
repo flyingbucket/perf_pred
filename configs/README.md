@@ -122,3 +122,24 @@ To summarize an existing run, use
 
 To freeze a code state for a group meeting, tag the commit
 (`git tag -a exp/<model>-<date>`); the run's `run.json` already records the sha.
+
+### Gaussian CVAE and channel-balanced evaluation
+
+The `gaussian_cvae` two-target config uses per-series, per-channel progress-axis
+standardization. Only the training posterior sees the target. A shared Gaussian
+latent and per-bin observation noise define a conditional Gaussian curve. The
+machine-conditioned affine head maps its mean and variance to rate units.
+The point metrics use the nonnegative projection of the prior predictive mean.
+For this family `training.lam` weights latent KL.
+
+Channel rows in `metrics.*.csv` retain the numerator and denominator of each
+score. The summary pools these within each channel and scope, then averages
+defined channels equally. `macro_nrmse` divides summed per-pair RMSEs by summed
+target RMS values. `amplitude_wape` compares channel means, as a fraction.
+`shape_w1` compares normalized time CDFs on the unit progress axis when both
+curves have mass. `one_silent_fraction` counts pairs with mass on only one side.
+`silent_target_pred_mean` reports predicted mean rate on silent targets. A
+zero pooled denominator gives an empty score. Detailed rows include channel
+names. For macro rows, the reported standard deviation describes per-pair
+contributions using the same pooled reference and valid-pair weights as the
+mean. Historical four-metric CSVs can still be summarized.

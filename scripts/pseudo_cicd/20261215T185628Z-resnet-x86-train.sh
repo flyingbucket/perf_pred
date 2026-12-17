@@ -195,7 +195,7 @@ for mode in modes:
         assert completed_epochs[mode, stage] == list(range(count)), (mode, stage)
     rows = metrics[mode]
     assert {(row["src_machine"], row["dst_machine"]) for row in rows} == expected_pairs, mode
-    assert all(math.isfinite(float(row["value"])) for row in rows), mode
+    assert all((math.isfinite(float(row["value"])) or (row.get("channel") and float(row["denominator"]) == 0 and math.isfinite(float(row["numerator"])))) for row in rows), mode
     assert (experiment / "checkpoints" / f"cross_machine_{mode}.pt").stat().st_size > 0, mode
     print(f"{mode}: {stage_epochs}, {len(rows)} finite test metrics")
 PY

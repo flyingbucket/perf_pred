@@ -54,7 +54,13 @@ def _batch(l: int = 4, t: int = 32) -> SimpleNamespace:
 
 
 def test_models_are_registered():
-    assert set(MODELS) == {"transformer", "cnn-film", "resnet-film", "resnet_sep"}
+    assert set(MODELS) == {
+        "transformer",
+        "cnn-film",
+        "resnet-film",
+        "resnet_sep",
+        "gaussian_cvae",
+    }
     assert MODELS["transformer"].allowed_pipelines == frozenset(
         {"staged_cv", "cross_machine", "mixed_pretrain"}
     )
@@ -228,3 +234,34 @@ def test_separated_loss_matches_samplewise_reconstruction_rmse():
     loss.backward()
     assert logged.grad[0].abs().sum() > 0
     torch.testing.assert_close(logged.grad[1], torch.zeros_like(logged.grad[1]))
+
+
+def test_cvae_inference_uses_only_source_and_samples_positive_variance():
+    spec = get_model("gaussian_cvae")
+    model = spec.build(_cfg(), spec.variants["ranker"], C)
+    batch = _batch()
+    batch.x = batch.x.abs()
+    batch.x[:, 0] = 0.0
+    batch.gr[:, 0] = 0.0
+    aux = spec.build_aux(_cfg(), spec.variants["ranker"], 4, C)
+    loss, _ = spec.batch_objective(model, aux, batch, "ranker", 0.1)
+    loss.backward()
+    for layer in (
+        model.posterior[-1],
+        model.prior,
+        model.dispersion,
+        model.amplify[-1],
+        model.loading,
+    ):
+        assert (
+            torch.isfinite(layer.weight.grad).all()
+            and layer.weight.grad.abs().sum() > 0
+        )
+    model.eval()
+    curve, _, _, _ = model.distribution(batch, aux, "ranker")
+    mean, var = curve.moments()
+    assert (var > 0).all() and torch.isfinite(var).all()
+    assert curve.sample().shape == batch.x.shape
+    del batch.gr
+    pred, _ = spec.forward(model, aux, batch, "ranker")
+    torch.testing.assert_close(pred, mean.clamp_min(0).log1p())

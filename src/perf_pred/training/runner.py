@@ -12,6 +12,7 @@ from torch import Tensor
 
 from perf_pred.data.schemas import MachineData, Pair
 from perf_pred.models.baselines import Pred, fit_affine, identity
+from perf_pred.training.channel_metrics import channel_rows
 from perf_pred.training.datasets import PairDataset, loader
 
 EPS = 1e-6
@@ -75,12 +76,31 @@ def _metrics_from_log1p(pred_log1p: Tensor, gt_rates: Tensor) -> dict[str, float
     }
 
 
-def metrics(pred: Pred, gt: Pred) -> dict[str, float]:
+def _baseline_metrics(pred: Pred, gt: Pred) -> dict[str, float]:
     r_hat = torch.as_tensor(pred.rates, dtype=torch.float32)
     r = torch.as_tensor(gt.rates, dtype=torch.float32)
     scores = _metrics_from_log1p(torch.log1p(r_hat), r)
     scores["total_rate_logratio"] = float(
         (torch.log1p(r_hat.sum(-1)) - torch.log1p(r.sum(-1))).abs().mean()
+    )
+    return scores
+
+
+def metrics(pred: Pred, gt: Pred) -> dict[str, float]:
+    """Single-pair scores. Dataset reports pool channel numerators and references."""
+    scores = _baseline_metrics(pred, gt)
+    parts = {}
+    for row in channel_rows(
+        torch.as_tensor(pred.rates), torch.as_tensor(gt.rates), range(len(gt.rates))
+    ):
+        values = parts.setdefault(row["metric"], [])
+        if row["denominator"]:
+            values.append(row["value"])
+    scores.update(
+        {
+            name: sum(values) / len(values) if values else float("nan")
+            for name, values in parts.items()
+        }
     )
     return scores
 
@@ -125,12 +145,17 @@ def _optimizer(spec, model, aux, weight_decay: float, lr: float):
 
 
 def _loss(env, spec, model, aux, variant, batch) -> Tensor:
-    forward = spec.training_forward or spec.forward
-    pred, signal = forward(model, aux, batch, variant.probes)
-    if spec.prediction_loss is None:
-        loss = demo_loss(pred, batch.gr, env.cfg.lam)[0]
+    if spec.batch_objective is not None:
+        loss, signal = spec.batch_objective(
+            model, aux, batch, variant.probes, env.cfg.lam
+        )
     else:
-        loss = spec.prediction_loss(pred, batch.gr, env.cfg.lam)
+        forward = spec.training_forward or spec.forward
+        pred, signal = forward(model, aux, batch, variant.probes)
+        if spec.prediction_loss is None:
+            loss = demo_loss(pred, batch.gr, env.cfg.lam)[0]
+        else:
+            loss = spec.prediction_loss(pred, batch.gr, env.cfg.lam)
     extra = spec.aux_loss(aux, batch, signal, variant.probes)
     return loss + env.cfg.aux_coef * extra if extra is not None else loss
 
@@ -237,7 +262,7 @@ def fit(
             aux.load_state_dict(state[1])
 
 
-def _rows(env, pair, scores: dict[str, float], mode, split, arm, fold) -> list[dict]:
+def _rows(env, pair, scores, pred, target, mode, split, arm, fold) -> list[dict]:
     base = {
         "pipeline": env.cfg.pipeline,
         "arm": arm,
@@ -250,7 +275,9 @@ def _rows(env, pair, scores: dict[str, float], mode, split, arm, fold) -> list[d
         "src_freq": pair.src_freq_float,
         "dst_freq": pair.dst_freq_float,
     }
-    return [{**base, "metric": k, "value": v} for k, v in scores.items()]
+    rows = [{**base, "metric": k, "value": v} for k, v in scores.items()]
+    rows.extend({**base, **r} for r in channel_rows(pred, target, env.channels))
+    return rows
 
 
 def evaluate(
@@ -278,7 +305,17 @@ def evaluate(
                 batch.pairs, pred.float().cpu(), batch.gr.float().cpu(), strict=True
             ):
                 scores = _metrics_from_log1p(logged, target)
-                rows += _rows(env, pair, scores, variant.name, split, arm, fold)
+                rows += _rows(
+                    env,
+                    pair,
+                    scores,
+                    logged.double().clamp_min(0).expm1(),
+                    target,
+                    variant.name,
+                    split,
+                    arm,
+                    fold,
+                )
     return rows
 
 
@@ -303,6 +340,17 @@ def baseline(
         raise ValueError(f"unknown baseline {name!r}")
     rows: list[dict] = []
     for pair in pairs:
-        scores = metrics(predict(pair), Pred(rates=pair.dst_rate))
-        rows += _rows(env, pair, scores, name, split, arm, fold)
+        pred = predict(pair)
+        scores = _baseline_metrics(pred, Pred(rates=pair.dst_rate))
+        rows += _rows(
+            env,
+            pair,
+            scores,
+            torch.as_tensor(pred.rates),
+            torch.as_tensor(pair.dst_rate),
+            name,
+            split,
+            arm,
+            fold,
+        )
     return rows

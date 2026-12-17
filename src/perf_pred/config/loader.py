@@ -64,7 +64,7 @@ def _table(value: Any, name: str, keys: AbstractSet[str]) -> dict[str, Any]:
 def _model_params(
     name: str, backbone: dict, ranker_value: Any, prefix: str
 ) -> dict[str, Any]:
-    resnet = name in {"resnet-film", "resnet_sep"}
+    resnet = name in {"resnet-film", "resnet_sep", "gaussian_cvae"}
     backbone_keys = _BACKBONE_KEYS | (_AUX_KEYS.keys() if resnet else set())
     backbone = _table(backbone, f"{prefix}.backbone", backbone_keys)
     # Accept the earlier grouped layout as well as the new backbone settings.

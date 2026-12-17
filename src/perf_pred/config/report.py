@@ -19,6 +19,9 @@ METRIC_FIELDS = (
     "dst_freq",
     "metric",
     "value",
+    "channel",
+    "numerator",
+    "denominator",
 )
 HISTORY_FIELDS = (
     "pipeline",
@@ -64,7 +67,7 @@ class Reporter:
     def metrics(self, rows: list[dict]) -> None:
         for row in rows:
             writer = self._metric_writer(row["mode"] if self.mode else None)
-            writer.writerow({k: row[k] for k in METRIC_FIELDS})
+            writer.writerow({k: row.get(k, "") for k in METRIC_FIELDS})
 
     def history(self, row: dict) -> None:
         self.history_csv.writerow({k: row[k] for k in HISTORY_FIELDS})

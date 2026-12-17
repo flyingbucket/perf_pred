@@ -36,7 +36,7 @@ for mode in modes:
     assert (run / "checkpoints" / f"cross_machine_{mode}.pt").stat().st_size
 for mode in modes | {"identity", "affine"}:
     metrics = rows(f"metrics.{mode}.csv")
-    assert metrics and all(r["mode"] == mode and math.isfinite(float(r["value"])) for r in metrics)
+    assert metrics and all(r["mode"] == mode and (math.isfinite(float(r["value"])) or (r.get("channel") and float(r["denominator"]) == 0 and math.isfinite(float(r["numerator"])))) for r in metrics)
     print(mode, len(metrics))
 assert {r["mode"] for r in rows("metrics_summary.csv")} == modes | {"identity", "affine"}
 assert len(rows("metrics_overview.csv")) == len(modes) + 2
