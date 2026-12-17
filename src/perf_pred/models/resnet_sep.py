@@ -1,5 +1,6 @@
 """FiLM ResNet with per-channel time distributions and mean-rate heads."""
 
+import math
 from dataclasses import replace
 
 import torch
@@ -64,7 +65,13 @@ def separated_loss(logged, target, lam):
     p, q = p / p.sum(-1, keepdim=True), q / q.sum(-1, keepdim=True)
     kl = (p * (p.log() - q.log())).sum(-1)
     valid = target.sum(-1) > 0
-    return amplitude + lam * (kl * valid).sum() / valid.sum().clamp_min(1)
+    shape = (kl * valid).sum() / valid.sum().clamp_min(1)
+    error = (logged - target.log1p()).flatten(start_dim=1)
+    # The norm has a finite zero subgradient for exactly reconstructed samples.
+    reconstruction = torch.linalg.vector_norm(error, dim=1).mean() / math.sqrt(
+        error.size(1)
+    )
+    return amplitude + lam * shape + reconstruction
 
 
 def _forward(model, aux, batch, mode):

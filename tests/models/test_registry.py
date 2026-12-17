@@ -215,3 +215,16 @@ def test_separated_resnet_preserves_mass_and_trains_on_silent_channels():
     for head in (model.amplitude[-1], model.rate_head):
         assert torch.isfinite(head.weight.grad).all()
         assert head.weight.grad.abs().sum() > 0
+
+
+def test_separated_loss_matches_samplewise_reconstruction_rmse():
+    spec = get_model("resnet_sep")
+    target = torch.tensor([[[1.0, 0.0], [0.0, 4.0]], [[0.0, 0.0], [0.0, 0.0]]])
+    # Flipping time preserves all amplitudes. One sample remains exactly correct.
+    logged = target.flip(-1).log1p().requires_grad_()
+    loss = spec.prediction_loss(logged, target, 0.0)
+    expected = (logged.detach() - target.log1p()).square().mean((1, 2)).sqrt().mean()
+    torch.testing.assert_close(loss, expected)
+    loss.backward()
+    assert logged.grad[0].abs().sum() > 0
+    torch.testing.assert_close(logged.grad[1], torch.zeros_like(logged.grad[1]))
