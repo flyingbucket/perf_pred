@@ -18,6 +18,7 @@ modes = [
   "ranker-concat",
   "ranker-concat-cosine",
 ]
+mode_workers = 4
 warmup_epochs = 2
 
 [[model]]
