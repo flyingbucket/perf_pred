@@ -36,6 +36,7 @@ class RunCfg:
     seed: int = 42
     modes: tuple[str, ...] | None = None
     warmup_epochs: int = 2
+    checkpoint_metric: str = "val_loss"
     aux_coef: float = 0.1
 
     tokens: int = 256
@@ -56,6 +57,8 @@ class RunCfg:
     explicit_model_variants: bool = False
 
     def __post_init__(self) -> None:
+        if self.checkpoint_metric not in {"val_loss", "val_macro_nrmse"}:
+            raise ValueError("checkpoint_metric must be val_loss or val_macro_nrmse")
         if not 0 <= self.shape_fraction < 1:
             raise ValueError("shape_fraction must be in [0, 1)")
         if self.mode_workers is not None and (

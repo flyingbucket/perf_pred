@@ -30,6 +30,7 @@ _TRAINING_KEYS = {
     "seed",
     "modes",
     "warmup_epochs",
+    "checkpoint_metric",
     "stamp",
     "run_root",
 }

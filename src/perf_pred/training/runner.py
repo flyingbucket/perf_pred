@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -12,7 +13,12 @@ from torch import Tensor
 
 from perf_pred.data.schemas import MachineData, Pair
 from perf_pred.evaluation.metrics import metrics  # noqa: F401 (historical public API)
-from perf_pred.evaluation.metrics import rate_errors, rows_from_log1p, rows_from_rates
+from perf_pred.evaluation.metrics import (
+    batch_metric_totals,
+    rate_errors,
+    rows_from_log1p,
+    rows_from_rates,
+)
 from perf_pred.models.baselines import fit_affine, identity
 from perf_pred.training.datasets import PairDataset, loader
 
@@ -83,7 +89,8 @@ def _optimizer(spec, model, aux, weight_decay: float, lr: float):
     return opt
 
 
-def _loss(env, spec, model, aux, variant, batch) -> Tensor:
+def _objective(env, spec, model, aux, variant, batch) -> tuple[Tensor, Tensor | None]:
+    pred = None
     if spec.batch_objective is not None:
         loss, signal = spec.batch_objective(
             model, aux, batch, variant.probes, env.cfg.lam
@@ -96,11 +103,19 @@ def _loss(env, spec, model, aux, variant, batch) -> Tensor:
         else:
             loss = spec.prediction_loss(pred, batch.gr, env.cfg.lam)
     extra = spec.aux_loss(aux, batch, signal, variant.probes)
-    return loss + env.cfg.aux_coef * extra if extra is not None else loss
+    if extra is not None:
+        loss = loss + env.cfg.aux_coef * extra
+    return loss, pred
+
+
+def _loss(env, spec, model, aux, variant, batch) -> Tensor:
+    return _objective(env, spec, model, aux, variant, batch)[0]
 
 
 def _epoch(env, spec, model, aux, variant, data, opt) -> float:
     model.train()
+    if aux is not None:
+        aux.train()
     total = torch.zeros((), dtype=torch.float64, device=env.device)
     seen = 0
     for batch in data:
@@ -116,18 +131,37 @@ def _epoch(env, spec, model, aux, variant, data, opt) -> float:
     return float(total / max(seen, 1))
 
 
-def _val_loss(env, spec, model, aux, variant, pairs: list[Pair]) -> float:
+@torch.no_grad()
+def _epoch_scores(
+    env, spec, model, aux, variant, data, *, all_metrics=False
+) -> dict[str, float]:
+    """Evaluate one fixed state and pool channel contributions across batches."""
     model.eval()
-    total, seen = 0.0, 0
-    with torch.no_grad():
-        for batch in loader(_dataset(env, pairs), env.cfg.batch_size):
-            batch = batch.to(env.device)
-            loss = _loss(env, spec, model, aux, variant, batch)
-            total, seen = (
-                total + float(loss) * len(batch.pairs),
-                seen + len(batch.pairs),
-            )
-    return total / max(seen, 1)
+    if aux is not None:
+        aux.eval()
+    loss_sum = torch.zeros((), dtype=torch.float64, device=env.device)
+    totals = {}
+    seen = 0
+    for batch in data:
+        batch = batch.to(env.device)
+        loss, pred = _objective(env, spec, model, aux, variant, batch)
+        if pred is None:  # Latent objectives expose their point prediction separately.
+            pred, _ = spec.forward(model, aux, batch, variant.probes)
+        for name, parts in batch_metric_totals(
+            pred, batch.gr, all_metrics=all_metrics
+        ).items():
+            if name in totals:
+                totals[name].add_(parts)
+            else:
+                totals[name] = parts
+        size = len(batch.pairs)
+        loss_sum.add_(loss, alpha=size)
+        seen += size
+    scores = {"loss": loss_sum / seen}
+    for name, (num, den) in totals.items():
+        valid = den > 0
+        scores[name] = (num / den).masked_fill(~valid, 0).sum() / valid.sum()
+    return dict(zip(scores, torch.stack(list(scores.values())).tolist(), strict=True))
 
 
 def _state(model) -> dict | None:
@@ -153,7 +187,7 @@ def fit(
     val_pairs: list[Pair] | None = None,
     patience: int = 0,
 ) -> None:
-    """Train one stage; an optional val loss drives early stopping."""
+    """Train one stage and restore its best finite validation score when available."""
     if not pairs:
         raise ValueError(f"stage {stage!r} has an empty training set")
     data = loader(
@@ -162,6 +196,12 @@ def fit(
         shuffle=True,
         seed=env.cfg.seed if seed is None else seed,
         num_workers=env.cfg.num_workers,
+    )
+    train_monitor = loader(data.dataset, env.cfg.batch_size, seed=env.cfg.seed)
+    validation = (
+        loader(_dataset(env, val_pairs), env.cfg.batch_size, seed=env.cfg.seed)
+        if val_pairs
+        else None
     )
     phases = (
         spec.fit_phases(model, aux, epochs, env.cfg)
@@ -181,7 +221,8 @@ def fit(
             f"{stage}/{phase}" if phase else stage,
             arm,
             fold,
-            val_pairs,
+            train_monitor,
+            validation,
             patience,
         )
 
@@ -198,7 +239,8 @@ def _fit_phase(
     stage,
     arm,
     fold,
-    val_pairs,
+    train_monitor,
+    validation,
     patience,
 ):
     opt = _optimizer(spec, model, aux, env.cfg.weight_decay, lr or env.cfg.lr)
@@ -208,10 +250,18 @@ def _fit_phase(
         for group in opt.param_groups:
             group["lr"] = group["base_lr"] * scale
         train_loss = _epoch(env, spec, model, aux, variant, data, opt)
-        val_loss = (
-            None
-            if not val_pairs
-            else _val_loss(env, spec, model, aux, variant, val_pairs)
+        train_scores = _epoch_scores(env, spec, model, aux, variant, train_monitor)
+        val_scores = (
+            _epoch_scores(env, spec, model, aux, variant, validation, all_metrics=True)
+            if validation is not None
+            else {}
+        )
+        validation_fields = {f"val_{key}": value for key, value in val_scores.items()}
+        selection = validation_fields.get(env.cfg.checkpoint_metric)
+        improved = (
+            selection is not None
+            and math.isfinite(selection)
+            and (best is None or selection < best)
         )
         env.history(
             {
@@ -222,17 +272,25 @@ def _fit_phase(
                 "stage": stage,
                 "epoch": epoch,
                 "train_loss": train_loss,
-                "val_loss": val_loss,
+                "train_eval_loss": train_scores["loss"],
+                "train_macro_nrmse": train_scores["macro_nrmse"],
+                **validation_fields,
+                "checkpoint_metric": env.cfg.checkpoint_metric
+                if validation is not None
+                else None,
+                "best_so_far": improved if validation is not None else None,
             }
         )
-        if val_loss is None:
+        if selection is None:
             continue
-        if best is None or val_loss < best:
-            best, state, wait = val_loss, (_state(model), _state(aux)), 0
+        if improved:
+            best, state, wait = selection, (_state(model), _state(aux)), 0
         else:
             wait += 1
             if patience and wait >= patience:
                 break
+    if epochs and validation is not None and state is None:
+        raise ValueError(f"no finite {env.cfg.checkpoint_metric} in stage {stage!r}")
     if state is not None:
         model.load_state_dict(state[0])
         if aux is not None and state[1] is not None:
@@ -273,6 +331,8 @@ def evaluate(
     if not pairs:
         return []
     model.eval()
+    if aux is not None:
+        aux.eval()
     rows: list[dict] = []
     with torch.no_grad():
         for batch in loader(_dataset(env, pairs), env.cfg.batch_size):

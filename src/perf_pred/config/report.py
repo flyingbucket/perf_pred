@@ -6,6 +6,8 @@ import csv
 from contextlib import ExitStack
 from pathlib import Path
 
+from perf_pred.evaluation import METRICS
+
 METRIC_FIELDS = (
     "pipeline",
     "arm",
@@ -34,6 +36,11 @@ HISTORY_FIELDS = (
     "epoch",
     "train_loss",
     "val_loss",
+    "train_eval_loss",
+    "train_macro_nrmse",
+    *(f"val_{name}" for name in METRICS),
+    "checkpoint_metric",
+    "best_so_far",
 )
 
 
@@ -80,7 +87,7 @@ class Reporter:
             writer.writerow({k: row.get(k, "") for k in METRIC_FIELDS})
 
     def history(self, row: dict) -> None:
-        self.history_csv.writerow({k: row[k] for k in HISTORY_FIELDS})
+        self.history_csv.writerow(row)
         self.history_file.flush()
 
     def close(self) -> None:

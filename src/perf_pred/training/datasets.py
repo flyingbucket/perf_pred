@@ -156,7 +156,7 @@ def loader(
     num_workers: int = 0,
 ) -> DataLoader:
     generator = None
-    if shuffle:
+    if shuffle or seed is not None:
         generator = torch.Generator()
         generator.manual_seed(0 if seed is None else seed)
     return DataLoader(
