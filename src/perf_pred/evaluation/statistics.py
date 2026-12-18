@@ -229,7 +229,7 @@ def compare(
     *,
     reference=None,
     model=None,
-    baselines=("identity", "affine"),
+    baselines=None,
     draws=10000,
     seed=42,
 ):
@@ -237,6 +237,9 @@ def compare(
     if draws < 1:
         raise ValueError("draws must be positive")
     external = reference is not None
+    default_report = baselines is None and not external
+    if baselines is None:
+        baselines = ("identity", "affine")
     reference = groups if reference is None else reference
     rows, points = [], []
     for (pipeline, split, arm, mode), data in sorted(groups.items()):
@@ -244,7 +247,12 @@ def compare(
             model is None and mode in baselines
         ):
             continue
-        for name in baselines:
+        references = baselines
+        if default_report:
+            variant, suffix, criterion = mode.partition("@")
+            if variant != "scratch":
+                references = (*baselines, f"scratch{suffix}{criterion}")
+        for name in references:
             base = reference.get((pipeline, split, arm, name))
             if (
                 base is None

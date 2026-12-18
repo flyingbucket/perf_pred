@@ -27,7 +27,9 @@ with (run/"evaluation/comparisons.csv").open() as f:
 with (run/"evaluation/metrics_summary.csv").open() as f:
     scores = {r["mode"]: float(r["mean"]) for r in csv.DictReader(f)
               if r["metric"] == "macro_nrmse" and r["scope"] == "overall"}
-assert len(rows) == 2 * (len(scores)-2)
+expected = {(m, b) for m in scores.keys() - {"identity", "affine"}
+            for b in ("identity", "affine", "scratch") if m != b}
+assert {(r["model"], r["baseline"]) for r in rows} == expected and len(rows) == len(expected)
 for row in rows:
     assert row["status"] == "ok" and (row["pairs"], row["benchmarks"]) == ("76", "24")
     assert math.isclose(float(row["model_macro_nrmse"]), scores[row["model"]], rel_tol=1e-7)

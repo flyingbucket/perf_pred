@@ -141,3 +141,35 @@ def test_validation_plot_marks_true_final_checkpoint_and_first_finite_min(
         else:
             (marker,) = points
             assert list(marker.get_xdata()) == [1]
+
+
+def test_scratch_reference_matches_policy_and_arm_without_self_comparisons():
+    key = ("bench", 0)
+    group = ("mixed_pretrain", "test", "pretrain")
+    scores = {key: {"c": (1.0, 2.0)}}
+    modes = ("scratch", "scratch@val_macro_nrmse", "ranker", "ranker@val_macro_nrmse")
+    data = {(*group, mode): scores for mode in modes}
+    data[(*group[:2], "no_pretrain", "ranker")] = scores
+    result = compare(data)
+    scratch_rows = [
+        (r["arm"], r["model"], r["baseline"], r["status"])
+        for r in result.tests
+        if r["baseline"].startswith("scratch")
+    ]
+    assert set(scratch_rows) == {
+        ("pretrain", "ranker", "scratch", "one benchmark"),
+        (
+            "pretrain",
+            "ranker@val_macro_nrmse",
+            "scratch@val_macro_nrmse",
+            "one benchmark",
+        ),
+        ("no_pretrain", "ranker", "scratch", "missing reference group"),
+    }
+    assert {
+        (r["model"], r["baseline"]) for r in result.tests if r["arm"] == "pretrain"
+    } >= {("scratch", "identity"), ("scratch@val_macro_nrmse", "affine")}
+    explicit = compare(
+        data, reference=data, model="ranker@val_macro_nrmse", baselines=("scratch",)
+    )
+    assert [r["baseline"] for r in explicit.tests] == ["scratch"]

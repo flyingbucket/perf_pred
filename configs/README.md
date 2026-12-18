@@ -155,10 +155,13 @@ Evaluation writes the channel NRMSE heatmap and the paired and per-benchmark
 difference plots to `evaluation/figures/`. All PNGs are rendered after the workers finish.
 
 `evaluation/comparisons.csv` compares every trained mode against identity and affine.
+Each other trained mode is also compared against scratch from the same arm and
+checkpoint policy (for example, `ranker-proj@val_macro_nrmse` against
+`scratch@val_macro_nrmse`). A missing scratch reference is reported explicitly.
 The columns `model_macro_nrmse` and `baseline_macro_nrmse` give the paired estimates.
 The effect is candidate minus reference pooled macro NRMSE (negative favors the candidate).
 Align benchmark, direction, frequencies, both phases and fold within pipeline/split/arm.
-Mixed-pretrain arms share the common baseline. Coverage or target mismatches are
+Mixed-pretrain arms share the identity and affine baselines. Coverage or target mismatches are
 reported in the status column. Jointly exclude pairs with nonfinite components.
 Pool per-pair RMSE and target RMS within each channel before averaging defined
 channels. In `evaluation/benchmark_deltas.csv` the same calculation is restricted to
