@@ -27,7 +27,7 @@ def read(name):
     with (root/name).open() as f:
         return list(csv.DictReader(f))
 for mode in modes:
-    history = read(f"history.{mode}.csv")
+    history = read(f"training/history/history.{mode}.csv")
     epochs = cfg["training"]["cross_machine"]["epochs"]
     assert len(history) == epochs
     variant = next(v for v in cfg["model"] if v["variant_name"] == mode)
@@ -37,13 +37,13 @@ for mode in modes:
         assert [r["stage"] for r in history] == ["train/shape"]*first + ["train/amplitude"]*(epochs-first)
     assert all(math.isfinite(float(r[k])) for r in history for k in ("train_loss","val_loss"))
     assert (root/"checkpoints"/f"cross_machine_{mode}.pt").stat().st_size
-overview = read("metrics_overview.csv")
+overview = read("evaluation/metrics_overview.csv")
 assert {r["model"] for r in overview} == set(modes)|{"affine","identity"}
 for r in overview:
     for k in ("macro_nrmse","amplitude_wape","shape_w1","log1p_rmse"):
         assert math.isfinite(float(r[k].split()[0]))
-    rows = read(f"metrics.{r['model']}.csv")
+    rows = read(f"evaluation/metrics/metrics.{r['model']}.csv")
     assert sum(x["metric"] == "log1p_rmse" for x in rows) == 410
     assert all(x["split"]=="test" and (x["src_machine"],x["dst_machine"])==("magi_tp","magi_desktop") for x in rows)
-print((root/"metrics_overview.csv").read_text())
+print((root/"evaluation"/"metrics_overview.csv").read_text())
 PY

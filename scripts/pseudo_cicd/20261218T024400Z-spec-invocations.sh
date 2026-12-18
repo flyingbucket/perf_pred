@@ -73,14 +73,14 @@ def read(path):
     with path.open() as f:
         return list(csv.DictReader(f))
 for mode in cfg["modes"]:
-    rows=read(exp/f"history.{mode}.csv")
+    rows=read(exp/"training/history"/f"history.{mode}.csv")
     assert len(rows)==cfg["cross_machine"]["epochs"] and all(math.isfinite(float(r[k])) for r in rows for k in ("train_loss","val_loss"))
     assert (exp/"checkpoints"/f"cross_machine_{mode}.pt").stat().st_size
 for mode in [*cfg["modes"],"affine","identity"]:
-    rows=read(exp/f"metrics.{mode}.csv")
+    rows=read(exp/"evaluation/metrics"/f"metrics.{mode}.csv")
     assert sum(r["metric"]=="log1p_rmse" for r in rows)==76
     assert all((r["split"],r["src_machine"],r["dst_machine"])==("test","magi_tp","magi_desktop") for r in rows)
 PY
-    cp "$exp/metrics_overview.csv" "$out/$family-overview.csv"
-    cp "$exp/metrics_summary.csv" "$out/$family-summary.csv"
+    cp "$exp/evaluation/metrics_overview.csv" "$out/$family-overview.csv"
+    cp "$exp/evaluation/metrics_summary.csv" "$out/$family-summary.csv"
 done

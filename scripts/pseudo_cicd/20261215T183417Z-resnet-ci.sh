@@ -138,7 +138,8 @@ cfg, experiment, epochs = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
 modes = tomllib.loads(cfg.read_text())["training"]["modes"]
 
 def report_rows(table):
-    for path in experiment.glob(f"{table}.*.csv"):
+    from perf_pred.evaluation.layout import log_files
+    for path in log_files(experiment, table):
         with path.open(newline="") as stream:
             yield from csv.DictReader(stream)
 

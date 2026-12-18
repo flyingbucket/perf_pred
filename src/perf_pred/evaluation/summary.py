@@ -11,6 +11,8 @@ from pathlib import Path
 from statistics import mean, median, pstdev
 from tempfile import NamedTemporaryFile
 
+from perf_pred.evaluation.layout import log_files
+
 SUMMARY_FILENAME = "metrics_summary.csv"
 OVERVIEW_FILENAME = "metrics_overview.csv"
 GROUP_FIELDS = (
@@ -42,13 +44,13 @@ def _write_csv(path: Path, rows: Iterable[Sequence[object]]) -> None:
 
 def summarize_metrics(source: Path, output: Path | None = None) -> Path:
     """Write the detailed summary and model-by-metric overview side by side."""
-    if source.is_dir():
-        sources = sorted(source.glob("metrics.*.csv"))
-        if not sources:
-            sources = [source / "metrics.csv"]
-    else:
-        sources = [source]
-    output = output if output is not None else sources[0].with_name(SUMMARY_FILENAME)
+    sources = log_files(source, "metrics")
+    if not sources:
+        raise FileNotFoundError(f"No metrics CSVs found at {source}")
+    directory = sources[0].parent
+    if directory.name == "metrics" and directory.parent.name == "evaluation":
+        directory = directory.parent
+    output = output if output is not None else directory / SUMMARY_FILENAME
     overview_name = (
         OVERVIEW_FILENAME
         if output.name == SUMMARY_FILENAME

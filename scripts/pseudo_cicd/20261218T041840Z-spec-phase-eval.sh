@@ -23,6 +23,7 @@ from tempfile import TemporaryDirectory
 
 import torch
 from perf_pred.config import Reporter, RunCfg, build_cfg, load_experiment
+from perf_pred.evaluation.layout import log_files
 from perf_pred.evaluation.summary import summarize_metrics
 from perf_pred.models.registry import get_model
 from perf_pred.models.static import fit_static_stats
@@ -96,19 +97,21 @@ with ExitStack() as stack:
         finally:
             reporter.close()
 
-        assert {p.name for p in stage.glob("metrics.*.csv")} == {p.name for p in run_dir.glob("metrics.*.csv")}
+        saved = {p.name: p for p in log_files(run_dir, "metrics")}
+        assert {p.name for p in log_files(stage, "metrics")} == saved.keys()
         backup = out / "original" / family
         backup.mkdir(parents=True, exist_ok=True)
-        for path in sorted(stage.glob("metrics.*.csv")):
-            old = run_dir / path.name
+        for path in log_files(stage, "metrics"):
+            old = saved[path.name]
             n = check_rows(path, old, expected)
             if not (backup / path.name).exists():
                 shutil.copy2(old, backup / path.name)
             outputs.append((path, old))
             print(f"{family} {path.name}: {n} rows; 76 unique pairs; all original fields identical")
+        reports = run_dir / "evaluation" if (run_dir / "evaluation/metrics_summary.csv").exists() else run_dir
         summarize_metrics(stage)
         for name in ("metrics_summary.csv", "metrics_overview.csv"):
-            assert (stage / name).read_bytes() == (run_dir / name).read_bytes(), (family, name)
+            assert (stage / "evaluation" / name).read_bytes() == (reports / name).read_bytes(), (family, name)
         print(f"{family}: both reports byte-identical; SPEC inputs {dict(sizes)}")
     for new, old in outputs:
         new.replace(old)

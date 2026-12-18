@@ -24,7 +24,6 @@ from perf_pred.config import (
 from perf_pred.config.loader import LoadedConfig
 from perf_pred.data.machine_data import load_data
 from perf_pred.data.schemas import MachineData, Pair
-from perf_pred.evaluation.summary import summarize_metrics
 from perf_pred.models.registry import ModelSpec, get_model
 from perf_pred.models.static import fit_static_stats
 from perf_pred.models.variants import Variant
@@ -268,5 +267,8 @@ def run(cfg: RunCfg, loaded: LoadedConfig) -> Path:
             ]
             for future in futures:
                 future.result()
-    summarize_metrics(run_dir)
+    # Render reports only in the parent, after all worker CSVs are closed.
+    from perf_pred.evaluation.report import report
+
+    report(run_dir)
     return run_dir

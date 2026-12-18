@@ -5,7 +5,7 @@ One run is one directory::
     experiments/<model>/<stamp>-<slug>/
         config.json   resolved hyperparameters (frozen copy of the run)
         run.json      auto-detected status label (git sha, branch, dirty, command)
-        checkpoints/  tb/  report.json  report.md
+        checkpoints/  training/  evaluation/
 
 The ``git`` block in ``run.json`` is never written by hand: it is detected
 from the working tree at run start, so a checkpoint always has a code version

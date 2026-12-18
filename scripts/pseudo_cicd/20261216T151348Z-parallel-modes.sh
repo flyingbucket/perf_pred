@@ -31,14 +31,14 @@ def rows(name):
         return list(csv.DictReader(stream))
 
 for mode in modes:
-    history = rows(f"history.{mode}.csv")
+    history = rows(f"training/history/history.{mode}.csv")
     assert len(history) == 1 and math.isfinite(float(history[0]["train_loss"]))
     assert (run / "checkpoints" / f"cross_machine_{mode}.pt").stat().st_size
 for mode in modes | {"identity", "affine"}:
-    metrics = rows(f"metrics.{mode}.csv")
+    metrics = rows(f"evaluation/metrics/metrics.{mode}.csv")
     assert metrics and all(r["mode"] == mode and (math.isfinite(float(r["value"])) or (r.get("channel") and float(r["denominator"]) == 0 and math.isfinite(float(r["numerator"])))) for r in metrics)
     print(mode, len(metrics))
-assert {r["mode"] for r in rows("metrics_summary.csv")} == modes | {"identity", "affine"}
-assert len(rows("metrics_overview.csv")) == len(modes) + 2
+assert {r["mode"] for r in rows("evaluation/metrics_summary.csv")} == modes | {"identity", "affine"}
+assert len(rows("evaluation/metrics_overview.csv")) == len(modes) + 2
 PY
 exit "$tests"

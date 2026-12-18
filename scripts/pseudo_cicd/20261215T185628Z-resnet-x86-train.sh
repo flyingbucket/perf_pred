@@ -176,7 +176,8 @@ assert provenance["git"]["sha"] == expected_sha
 assert not provenance["git"]["dirty"]
 
 def report_rows(table):
-    for path in experiment.glob(f"{table}.*.csv"):
+    from perf_pred.evaluation.layout import log_files
+    for path in log_files(experiment, table):
         with path.open(newline="") as stream:
             yield from csv.DictReader(stream)
 

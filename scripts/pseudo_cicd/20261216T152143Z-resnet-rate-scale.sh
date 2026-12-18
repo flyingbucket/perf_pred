@@ -55,18 +55,18 @@ def rows(name):
         return list(csv.DictReader(stream))
 
 for mode in sorted(modes):
-    history = rows(f"history.{mode}.csv")
+    history = rows(f"training/history/history.{mode}.csv")
     assert len(history) == epochs, (mode, len(history), epochs)
     for row in history:
         for field in ("train_loss", "val_loss"):
             assert math.isfinite(float(row[field])), (mode, row["epoch"], field, row[field])
     assert (run / "checkpoints" / f"cross_machine_{mode}.pt").is_file(), mode
 for mode in sorted(modes | {"identity", "affine"}):
-    metrics = rows(f"metrics.{mode}.csv")
+    metrics = rows(f"evaluation/metrics/metrics.{mode}.csv")
     assert metrics, mode
     for row in metrics:
         assert (math.isfinite(float(row["value"])) or (row.get("channel") and float(row["denominator"]) == 0 and math.isfinite(float(row["numerator"])))), (mode, row["metric"], row["value"])
-assert len(rows("metrics_overview.csv")) == len(modes) + 2
+assert len(rows("evaluation/metrics_overview.csv")) == len(modes) + 2
 print(f"{stage}: {len(modes)} trained modes, {epochs} epochs per mode, finite metrics")
 PY
 }

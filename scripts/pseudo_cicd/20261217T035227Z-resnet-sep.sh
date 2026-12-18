@@ -28,15 +28,15 @@ from pathlib import Path
 root = Path(sys.argv[1])
 cfg = tomllib.loads(Path(sys.argv[2]).read_text())["training"]
 for mode in cfg["modes"]:
-    with (root / f"history.{mode}.csv").open() as stream:
+    with (root / "training/history" / f"history.{mode}.csv").open() as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == cfg["cross_machine"]["epochs"]
     assert all(math.isfinite(float(row[k])) for row in rows for k in ("train_loss","val_loss"))
     assert (root / "checkpoints" / f"cross_machine_{mode}.pt").stat().st_size > 0
 for mode in [*cfg["modes"], "identity", "affine"]:
-    with (root / f"metrics.{mode}.csv").open() as stream:
+    with (root / "evaluation/metrics" / f"metrics.{mode}.csv").open() as stream:
         rows = list(csv.DictReader(stream))
     assert sum(not r.get("channel") for r in rows) == 410 * 4
     assert all(row["split"] == "test" and (math.isfinite(float(row["value"])) or (row.get("channel") and float(row["denominator"]) == 0 and math.isfinite(float(row["numerator"])))) for row in rows)
-print((root / "metrics_overview.csv").read_text())
+print((root / "evaluation" / "metrics_overview.csv").read_text())
 PY

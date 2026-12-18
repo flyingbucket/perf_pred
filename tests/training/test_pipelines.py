@@ -101,7 +101,12 @@ def _context(tmp_path, model: str = "transformer", modes=("scratch",)) -> RunCon
 
 
 def _rows(path, name: str = "metrics.csv") -> list[dict]:
-    with open(path / name, newline="") as fh:
+    directory = (
+        "training/history" if name.startswith("history") else "evaluation/metrics"
+    )
+    if name.startswith("metrics_"):
+        directory = "evaluation"
+    with open(path / directory / name, newline="") as fh:
         return list(csv.DictReader(fh))
 
 
@@ -451,10 +456,10 @@ def test_parallel_modes_match_serial_run(tmp_path, monkeypatch):
     serial = training_run.run(replace(cfg, stamp="serial", mode_workers=1), loaded)
     modes = {"scratch", "uniform"}
     expected = modes | set(get_model(cfg.model).baselines)
-    assert {p.name for p in parallel.glob("metrics.*.csv")} == {
-        f"metrics.{mode}.csv" for mode in expected
-    }
-    assert {p.name for p in parallel.glob("history*.csv")} == {
+    assert {
+        p.name for p in (parallel / "evaluation/metrics").glob("metrics.*.csv")
+    } == {f"metrics.{mode}.csv" for mode in expected}
+    assert {p.name for p in (parallel / "training/history").glob("history*.csv")} == {
         f"history.{mode}.csv" for mode in modes
     }
     for mode in expected:
@@ -464,6 +469,13 @@ def test_parallel_modes_match_serial_run(tmp_path, monkeypatch):
         assert len(rows) == len(data.pairs) * len(
             {(r["metric"], r["channel"]) for r in rows}
         )
-    for path in parallel.glob("*.csv"):
-        assert path.read_bytes() == (serial / path.name).read_bytes()
+    assert not list(parallel.glob("*.csv"))
+    for path in parallel.rglob("*.csv"):
+        assert path.read_bytes() == (serial / path.relative_to(parallel)).read_bytes()
+    assert {p.name for p in (parallel / "evaluation/figures").glob("*.png")} == {
+        "paired_deltas.png",
+        "benchmark_deltas.png",
+        "channel_nrmse.png",
+    }
+    assert (parallel / "training/figures/loss.png").is_file()
     assert {r["mode"] for r in _rows(parallel, "metrics_summary.csv")} == expected

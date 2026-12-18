@@ -102,24 +102,57 @@ Folds and stages stay ordered within a mode. Use a fresh stamp for each run.
 
 The run writes `experiments/<model>/<stamp>-<slug>/`:
 
-- `metrics.<mode>.csv` (including baseline files) identifies each pair by benchmark,
+- `evaluation/metrics/metrics.<mode>.csv` (including baseline files) identifies each pair by benchmark,
   source and destination machine, frequency, and phase (`src_phase`, `dst_phase`).
   For the current SPEC2017 invocation dataset, −2 and −1 denote the complete
   train and test inputs, and nonnegative values index ref commands from zero.
   Both phase fields come from the pair even when the pairing rule permits different phases.
-- `metrics_summary.csv`: mean, median, population standard deviation, and
+- `evaluation/metrics_summary.csv`: mean, median, population standard deviation, and
   counts for each model and metric, overall and per machine direction.
   Splits and experimental arms have their own rows. Each valid pair-level
   metric has equal weight, and non-finite values are counted separately.
-- `metrics_overview.csv`: one row per model and one column per metric. Cells
+- `evaluation/metrics_overview.csv`: one row per model and one column per metric. Cells
   show the pooled mean ± population standard deviation across all directions
   and samples. Model labels include the pipeline, split, and arm when needed
   to distinguish multiple evaluations of the same model.
-- `history.<mode>.csv`: one row per stage per epoch, with train and validation loss
+- `training/history/history.<mode>.csv`: one row per stage per epoch, with train and validation loss
 - `checkpoints/`: one `.pt` per trained variant and fold
 - `config.json`, `run.json`: resolved hyperparameters and provenance
 
-Reports are CSV only; no Markdown or JSON metric reports are written.
+Training writes `training/figures/loss.png` from the epoch logs. Each panel shows
+one mode, arm and stage, with separate lines per fold; validation is shown when recorded.
+Evaluation writes the channel NRMSE heatmap and the paired and per-benchmark
+difference plots to `evaluation/figures/`. All PNGs are rendered after the workers finish.
+
+`evaluation/comparisons.csv` compares every trained mode against identity and affine.
+The effect is candidate minus reference pooled macro NRMSE (negative favors the candidate).
+Align benchmark, direction, frequencies, both phases and fold within pipeline/split/arm.
+Mixed-pretrain arms share the common baseline. Coverage or target mismatches are
+reported in the status column. Jointly exclude pairs with nonfinite components.
+Pool per-pair RMSE and target RMS within each channel before averaging defined
+channels. In `evaluation/benchmark_deltas.csv` the same calculation is restricted to
+each benchmark, so its rows are diagnostic and need not average to the overall effect.
+
+The 95% percentile intervals resample whole benchmarks with replacement.
+A resample must retain positive reference mass for every channel used in the original
+estimate; `bootstrap_valid` records the number retained. The two-sided randomization
+test assumes candidate and baseline predictions are exchangeable within a benchmark
+under the null. Swap all predictions of that benchmark together. Enumerate all
+assignments for up to 16 benchmarks, otherwise use Monte Carlo with a plus-one
+correction. Default 10,000 draws and seed 42. Use `p_holm < 0.05` for significance
+across all tested comparisons in the report. Intervals are pointwise. Inference
+describes benchmark variation conditional on the trained models and observed splits.
+
+Regenerate a report or compare a particular model from each of two runs:
+
+```bash
+python -m perf_pred.evaluation.report run RUN_DIR
+python -m perf_pred.evaluation.report compare RUN_A ranker-proj RUN_B uniform --output COMPARISON_DIR
+```
+
+Pass `--organize` to move a completed flat run's CSVs into the new layout. Legacy
+metrics without pair identifiers still support descriptive summaries. Paired inference
+requires the phase-labelled metrics. Both subcommands accept `--draws` and `--seed`.
 
 To summarize an existing run, use
 `python -m perf_pred.evaluation.summary path/to/run_dir`. A single CSV, including a legacy

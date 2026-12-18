@@ -42,13 +42,19 @@ class Reporter:
 
     def __init__(self, run_dir: Path, mode: str | None = None):
         self.run_dir = run_dir
+        (run_dir / "training/history").mkdir(parents=True, exist_ok=True)
+        (run_dir / "evaluation/metrics").mkdir(parents=True, exist_ok=True)
         self.mode = mode
         self._metrics = {}
         with ExitStack() as files:
             self._files = files
             suffix = f".{mode}" if mode else ""
             self.history_file = files.enter_context(
-                open(run_dir / f"history{suffix}.csv", "w", newline="")
+                open(
+                    run_dir / "training/history" / f"history{suffix}.csv",
+                    "w",
+                    newline="",
+                )
             )
             self.history_csv = csv.DictWriter(self.history_file, HISTORY_FIELDS)
             self.history_csv.writeheader()
@@ -59,7 +65,9 @@ class Reporter:
         if mode not in self._metrics:
             suffix = f".{mode}" if mode else ""
             stream = self._files.enter_context(
-                (self.run_dir / f"metrics{suffix}.csv").open("w", newline="")
+                (self.run_dir / "evaluation/metrics" / f"metrics{suffix}.csv").open(
+                    "w", newline=""
+                )
             )
             writer = csv.DictWriter(stream, METRIC_FIELDS)
             writer.writeheader()
