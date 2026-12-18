@@ -22,6 +22,8 @@ METRIC_FIELDS = (
     "channel",
     "numerator",
     "denominator",
+    "src_phase",
+    "dst_phase",
 )
 HISTORY_FIELDS = (
     "pipeline",

@@ -102,7 +102,11 @@ Folds and stages stay ordered within a mode. Use a fresh stamp for each run.
 
 The run writes `experiments/<model>/<stamp>-<slug>/`:
 
-- `metrics.<mode>.csv` (including separate baseline files): one row per pair per metric, with machine and frequency fields
+- `metrics.<mode>.csv` (including baseline files) identifies each pair by benchmark,
+  source and destination machine, frequency, and phase (`src_phase`, `dst_phase`).
+  For the current SPEC2017 invocation dataset, −2 and −1 denote the complete
+  train and test inputs, and nonnegative values index ref commands from zero.
+  Both phase fields come from the pair even when the pairing rule permits different phases.
 - `metrics_summary.csv`: mean, median, population standard deviation, and
   counts for each model and metric, overall and per machine direction.
   Splits and experimental arms have their own rows. Each valid pair-level

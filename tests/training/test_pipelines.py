@@ -147,6 +147,9 @@ def test_single_loop_writes_test_rows(tmp_path):
 )
 def test_cross_machine_runs_one_stage(tmp_path, stage, pair_key):
     ctx = _context(tmp_path)
+    ctx.data = replace(
+        ctx.data, pairs=[replace(p, src_phase=-2, dst_phase=1) for p in ctx.data.pairs]
+    )
     ctx.pipeline_cfg = cross_machine.Cfg(
         test_pairs=(MachinePair("m_a", "m_b"),),
         epochs=1,
@@ -157,6 +160,8 @@ def test_cross_machine_runs_one_stage(tmp_path, stage, pair_key):
     rows = _rows(tmp_path)
     assert rows
     assert {r["dst_machine"] for r in rows} == {"m_b"}
+    assert {r["mode"] for r in rows} >= {"scratch", "identity", "affine"}
+    assert {(r["src_phase"], r["dst_phase"]) for r in rows} == {("-2", "1")}
     assert [r["stage"] for r in _rows(tmp_path, "history.csv")] == [stage]
 
 

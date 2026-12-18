@@ -251,6 +251,8 @@ def _report_rows(env, pair, metric_rows, mode, split, arm, fold) -> list[dict]:
         "dst_machine": pair.dst_machine,
         "src_freq": pair.src_freq_float,
         "dst_freq": pair.dst_freq_float,
+        "src_phase": pair.src_phase,
+        "dst_phase": pair.dst_phase,
     }
     return [{**base, **row} for row in metric_rows]
 
