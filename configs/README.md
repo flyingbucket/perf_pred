@@ -118,7 +118,7 @@ The run writes `experiments/<model>/<stamp>-<slug>/`:
 Reports are CSV only; no Markdown or JSON metric reports are written.
 
 To summarize an existing run, use
-`python -m perf_pred.training.metrics_summary path/to/run_dir`. A single CSV, including a legacy
+`python -m perf_pred.evaluation.summary path/to/run_dir`. A single CSV, including a legacy
 `metrics.csv`, is also accepted. The training CLI returns lists of paths in
 `metrics` and `history`.
 

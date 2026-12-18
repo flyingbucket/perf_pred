@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from perf_pred.config import RunCfg, build_cfg, load_experiment
-from perf_pred.training.metrics_summary import OVERVIEW_FILENAME, SUMMARY_FILENAME
+from perf_pred.evaluation.summary import OVERVIEW_FILENAME, SUMMARY_FILENAME
 from perf_pred.training.run import run
 
 

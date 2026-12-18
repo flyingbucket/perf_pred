@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 import torch
 
+from perf_pred.evaluation.metrics import metrics, scores_from_log1p
 from perf_pred.models.baselines import Pred
-from perf_pred.training.runner import _metrics_from_log1p, demo_loss, metrics
+from perf_pred.training.runner import demo_loss
 
 
 def _pred(rates) -> Pred:
@@ -92,6 +93,6 @@ def test_large_logged_predictions_keep_loss_gradients_and_metrics_finite():
     assert torch.isfinite(loss)
     loss.backward()
     assert pred.grad is not None and torch.isfinite(pred.grad).all()
-    scored = _metrics_from_log1p(pred.detach(), target)
+    scored = scores_from_log1p(pred.detach(), target)
     assert all(np.isfinite(value) for value in scored.values())
     assert scored["total_rate_logratio"] == pytest.approx(1100 - np.log1p(20))

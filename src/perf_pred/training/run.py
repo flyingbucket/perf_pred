@@ -24,12 +24,12 @@ from perf_pred.config import (
 from perf_pred.config.loader import LoadedConfig
 from perf_pred.data.machine_data import load_data
 from perf_pred.data.schemas import MachineData, Pair
+from perf_pred.evaluation.summary import summarize_metrics
 from perf_pred.models.registry import ModelSpec, get_model
 from perf_pred.models.static import fit_static_stats
 from perf_pred.models.variants import Variant
 from perf_pred.pairing import PairingCfg, pair_all
 from perf_pred.training import runner
-from perf_pred.training.metrics_summary import summarize_metrics
 from perf_pred.training.pipelines import get_pipeline
 from perf_pred.training.runner import Env
 

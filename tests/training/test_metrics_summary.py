@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 
-from perf_pred.training.metrics_summary import summarize_metrics
+from perf_pred.evaluation.summary import summarize_metrics
 
 
 def test_summary_pools_pairs_and_keeps_arms_and_directions_separate(tmp_path):
@@ -43,7 +43,7 @@ def test_summary_pools_pairs_and_keeps_arms_and_directions_separate(tmp_path):
 
 
 def test_new_metrics_pool_channel_denominators_and_keep_silent_errors(tmp_path):
-    from perf_pred.training.channel_metrics import channel_rows
+    from perf_pred.evaluation.metrics import channel_rows
     import torch
 
     source = tmp_path / "metrics.csv"
@@ -70,7 +70,7 @@ def test_new_metrics_pool_channel_denominators_and_keep_silent_errors(tmp_path):
 
 def test_shape_w1_counts_progress_distance():
     import torch
-    from perf_pred.training.channel_metrics import channel_rows
+    from perf_pred.evaluation.metrics import channel_rows
 
     p = torch.tensor([[1.0, 0.0, 0.0]])
     t = torch.tensor([[0.0, 2.0, 0.0]])
