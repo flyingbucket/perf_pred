@@ -35,8 +35,8 @@ FIELDS = (
     "nonfinite_pairs",
     "pairs",
     "benchmarks",
-    "model_score",
-    "baseline_score",
+    "model_macro_nrmse",
+    "baseline_macro_nrmse",
     "delta",
     "ci_low",
     "ci_high",
@@ -135,8 +135,8 @@ def _inference(a, b, den, draws, seed):
         boot.extend(_macro(weights[ok] @ (a - b), references[ok]))
     low, high = np.quantile(boot, (0.025, 0.975)) if boot else ("", "")
     return {
-        "model_score": score_a,
-        "baseline_score": score_b,
+        "model_macro_nrmse": score_a,
+        "baseline_macro_nrmse": score_b,
         "delta": score_a - score_b,
         "ci_low": low,
         "ci_high": high,
@@ -192,8 +192,8 @@ def _compare(model, base, info, draws, seed):
         return dict(
             row,
             status="one benchmark",
-            model_score=_macro(a[0], d[0]),
-            baseline_score=_macro(b[0], d[0]),
+            model_macro_nrmse=_macro(a[0], d[0]),
+            baseline_macro_nrmse=_macro(b[0], d[0]),
             delta=points[0]["delta"],
         ), points
     return dict(row, **_inference(a, b, d, draws, seed)), points

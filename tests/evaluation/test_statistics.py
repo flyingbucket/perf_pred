@@ -24,7 +24,7 @@ def test_clustered_pooled_ratio_and_holm():
     row = result.tests[0]
     assert row["pairs"] == 4 and row["benchmarks"] == 2
     assert row["delta"] == pytest.approx(-1 / 3)
-    assert row["model_score"] == 0.25
+    assert row["model_macro_nrmse"] == 0.25
     assert row["permutations"] == 4 and row["p"] == 0.5 and row["p_holm"] == 1
     assert row["ci_low"] <= row["delta"] <= row["ci_high"]
     assert result.tests == compare(data, draws=150).tests

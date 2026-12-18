@@ -30,8 +30,8 @@ with (run/"evaluation/metrics_summary.csv").open() as f:
 assert len(rows) == 2 * (len(scores)-2)
 for row in rows:
     assert row["status"] == "ok" and (row["pairs"], row["benchmarks"]) == ("76", "24")
-    assert math.isclose(float(row["model_score"]), scores[row["model"]], rel_tol=1e-7)
-    assert math.isclose(float(row["baseline_score"]), scores[row["baseline"]], rel_tol=1e-7)
+    assert math.isclose(float(row["model_macro_nrmse"]), scores[row["model"]], rel_tol=1e-7)
+    assert math.isclose(float(row["baseline_macro_nrmse"]), scores[row["baseline"]], rel_tol=1e-7)
 for path in ("training/figures/loss.png", "evaluation/figures/paired_deltas.png",
              "evaluation/figures/benchmark_deltas.png", "evaluation/figures/channel_nrmse.png"):
     with Image.open(run/path) as image:
