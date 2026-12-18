@@ -119,7 +119,28 @@ The run writes `experiments/<model>/<stamp>-<slug>/`:
 - `checkpoints/`: one `.pt` per trained variant and fold
 - `config.json`, `run.json`: resolved hyperparameters and provenance
 
-Training writes `training/figures/loss.png` from the epoch logs. Each panel shows
+Training writes `training/figures/loss.png` and `training/figures/macro_nrmse.png` from the epoch logs.
+After the final optimizer step of each epoch, the same frozen weights score the training
+set and any validation set in evaluation mode. The loss plot uses `train_eval_loss`
+and `val_loss`; `train_loss` still records the objective averaged during optimizer
+updates. The NRMSE plot uses `train_macro_nrmse` and `val_macro_nrmse`, pooled
+over the whole split with the same channel references as the evaluation summary.
+Each validation epoch records all nine evaluation metrics as `val_<metric>` fields in
+history. Scalar metrics average finite pair scores; channel metrics pool their
+numerators and denominators within each channel and then average defined channels.
+`training/figures/validation/<mode>.png` plots the nine trajectories and marks the
+first finite minimum per metric and the checkpoint actually used for testing (per
+fold and arm). Epoch numbers on this figure count from one across training stages.
+Undefined metrics have no minimum. Validation figures require history with these fields.
+This adds a forward pass over the training set each epoch. A missing validation set leaves
+validation fields empty. Older history files still produce their original loss plot.
+
+Set `checkpoint_metric = "val_macro_nrmse"` in `[training]` to restore the epoch
+with the lowest validation macro NRMSE; the default is `"val_loss"`. Selection
+is per fit stage and fold. The same criterion drives patience where the pipeline
+enables early stopping. Stars show the restored epoch. After training,
+`training/validation_selection.csv` orders the final-stage restored checkpoints
+by validation macro NRMSE within each pipeline, arm and fold. Each panel shows
 one mode, arm and stage, with separate lines per fold; validation is shown when recorded.
 Evaluation writes the channel NRMSE heatmap and the paired and per-benchmark
 difference plots to `evaluation/figures/`. All PNGs are rendered after the workers finish.

@@ -92,3 +92,52 @@ def test_missing_duplicate_and_zero_reference(tmp_path):
     assert log_files(tmp_path, "metrics") == [
         tmp_path / "evaluation/metrics/metrics.csv"
     ]
+
+
+def test_validation_plot_marks_true_final_checkpoint_and_first_finite_min(
+    tmp_path, monkeypatch
+):
+    from perf_pred.evaluation import METRICS, plots
+    from perf_pred.config import Reporter
+
+    reporter = Reporter(tmp_path)
+    try:
+        for stage, epoch, error, improved in (
+            ("pretrain", 0, 0.5, True),
+            ("finetune", 0, 1.0, True),
+            ("finetune", 1, 0.5, False),
+        ):
+            reporter.history(
+                dict(
+                    mode="m",
+                    arm="",
+                    fold=-1,
+                    stage=stage,
+                    epoch=epoch,
+                    val_loss=1.0,
+                    checkpoint_metric="val_loss",
+                    best_so_far=improved,
+                    **{
+                        f"val_{n}": error
+                        if n != "silent_target_pred_mean"
+                        else float("nan")
+                        for n in METRICS
+                    },
+                )
+            )
+    finally:
+        reporter.close()
+    images = []
+    monkeypatch.setattr(plots, "_save", lambda fig, directory, name: images.append(fig))
+    plots.validation_metric_plots(tmp_path)
+    (fig,) = images
+    assert [ax.get_title() for ax in fig.axes] == list(METRICS)
+    assert "E2 (finetune, epoch 1)" in fig.get_suptitle()
+    for ax in fig.axes:
+        curve, selected, *points = ax.lines
+        assert list(selected.get_xdata()) == [2, 2]
+        if ax.get_title() == "silent_target_pred_mean":
+            assert not points and curve.get_label() == "undefined"
+        else:
+            (marker,) = points
+            assert list(marker.get_xdata()) == [1]

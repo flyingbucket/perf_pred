@@ -1,18 +1,70 @@
 """Build a run report, or compare specific models from two runs."""
 
 import argparse
+import csv
+import math
 import warnings
 from pathlib import Path
 
-from perf_pred.evaluation.layout import organize_run
-from perf_pred.evaluation.plots import channel_plot, comparison_plots, loss_plot
+from perf_pred.evaluation.layout import log_files, organize_run
+from perf_pred.evaluation.plots import (
+    channel_plot,
+    comparison_plots,
+    loss_plot,
+    validation_metric_plots,
+)
 from perf_pred.evaluation.statistics import (
     Comparison,
     MissingPairKey,
     compare,
     read_scores,
 )
-from perf_pred.evaluation.summary import SUMMARY_FILENAME, summarize_metrics
+from perf_pred.evaluation.summary import SUMMARY_FILENAME, _write_csv, summarize_metrics
+
+
+def validation_ranking(run: Path):
+    """Rank restored checkpoints on validation only, within their final stage/fold/arm."""
+    selected = {}
+    for path in log_files(run, "history"):
+        with path.open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                key = tuple(row[k] for k in ("pipeline", "arm", "fold", "mode"))
+                if key not in selected or selected[key][0] != row["stage"]:
+                    selected[key] = (row["stage"], None)
+                if row.get("best_so_far") == "True":
+                    selected[key] = (row["stage"], row)
+    rows = []
+    for (pipeline, arm, fold, mode), (stage, row) in selected.items():
+        if row and math.isfinite(score := float(row["val_macro_nrmse"])):
+            rows.append(
+                (
+                    pipeline,
+                    arm,
+                    fold,
+                    stage,
+                    score,
+                    mode,
+                    int(row["epoch"]) + 1,
+                    row["checkpoint_metric"],
+                )
+            )
+    if rows:
+        _write_csv(
+            run / "training/validation_selection.csv",
+            [
+                (
+                    "pipeline",
+                    "arm",
+                    "fold",
+                    "stage",
+                    "val_macro_nrmse",
+                    "mode",
+                    "epoch_1based",
+                    "checkpoint_metric",
+                ),
+                *sorted(rows),
+            ],
+        )
 
 
 def report(run, *, draws=10000, seed=42):
@@ -20,6 +72,9 @@ def report(run, *, draws=10000, seed=42):
     directory.mkdir(exist_ok=True)
     summary = summarize_metrics(run, directory / SUMMARY_FILENAME)
     loss_plot(run)
+    loss_plot(run, metric="macro_nrmse")
+    validation_ranking(run)
+    validation_metric_plots(run)
     channel_plot(summary, directory / "figures")
     try:
         result = compare(read_scores(run), draws=draws, seed=seed)

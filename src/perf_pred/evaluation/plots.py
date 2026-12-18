@@ -3,11 +3,13 @@
 import csv
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 from matplotlib.colors import SymLogNorm
 from matplotlib.figure import Figure
 
+from perf_pred.evaluation import METRICS
 from perf_pred.evaluation.layout import log_files
 
 
@@ -16,16 +18,27 @@ def _save(fig, directory, name):
     fig.savefig(directory / name, dpi=145, bbox_inches="tight")
 
 
-def loss_plot(run: Path):
+def loss_plot(run: Path, *, metric: str = "loss"):
     panels = defaultdict(lambda: defaultdict(list))
     for path in log_files(run, "history"):
         with path.open(newline="") as stream:
             for row in csv.DictReader(stream):
+                if metric == "macro_nrmse" and not row.get("train_macro_nrmse"):
+                    continue
+                train = (
+                    row.get("train_eval_loss", row["train_loss"])
+                    if metric == "loss"
+                    else row["train_macro_nrmse"]
+                )
+                val = (
+                    row["val_loss"] if metric == "loss" else row.get("val_macro_nrmse")
+                )
                 panels[row["mode"], row["arm"], row["stage"]][row["fold"]].append(
                     (
                         int(row["epoch"]),
-                        float(row["train_loss"]),
-                        float(row["val_loss"] or "nan"),
+                        float(train or "nan"),
+                        float(val or "nan"),
+                        row.get("best_so_far") == "True",
                     )
                 )
     if not panels:
@@ -36,7 +49,18 @@ def loss_plot(run: Path):
     axes = fig.subplots(rows, cols, squeeze=False).ravel()
     for ax, (key, folds) in zip(axes, sorted(panels.items())):
         for i, series in enumerate(folds.values()):
-            epoch, train, val = np.asarray(sorted(series)).T
+            epoch, train, val, best = np.asarray(sorted(series)).T
+            if best.any():
+                index = np.flatnonzero(best)[-1]
+                if np.isfinite(val[index]):
+                    ax.plot(
+                        epoch[index] + 1,
+                        val[index],
+                        marker="*",
+                        color="#753400",
+                        markersize=9,
+                        label="Restored epoch" if i == 0 else None,
+                    )
             ax.plot(
                 epoch + 1,
                 train,
@@ -54,16 +78,100 @@ def loss_plot(run: Path):
                     label="Validation" if i == 0 else None,
                 )
         ax.set(
-            title=" · ".join(filter(None, key)), xlabel="Epoch in stage", ylabel="Loss"
+            title=" · ".join(filter(None, key)),
+            xlabel="Epoch in stage",
+            ylabel=metric.replace("_", " ").upper() if metric != "loss" else "Loss",
         )
         ax.legend(fontsize=8)
     for ax in axes[len(panels) :]:
         ax.set_visible(False)
     fig.suptitle(
-        "Training loss by stage"
+        ("Loss by stage" if metric == "loss" else "Pooled macro NRMSE by stage")
         + (" · one curve per fold" if any(len(v) > 1 for v in panels.values()) else "")
     )
-    _save(fig, run / "training/figures", "loss.png")
+    _save(fig, run / "training/figures", f"{metric}.png")
+
+
+def _test_epoch(history):
+    """One-based cumulative epoch of the final stage's restored checkpoint."""
+    final_stage = history[-1]["stage"]
+    for epoch in range(len(history), 0, -1):
+        row = history[epoch - 1]
+        if row["stage"] != final_stage:
+            break
+        if row.get("best_so_far") == "True":
+            return epoch
+    # A stage trained without validation hands its last weights to evaluation.
+    if not history[-1].get("checkpoint_metric"):
+        return len(history)
+    raise ValueError(
+        f"Missing restored epoch for {history[-1]['mode']} / {final_stage}"
+    )
+
+
+def validation_metric_plots(run: Path):
+    """One nine-panel figure per variant, separating folds and experimental arms."""
+    models = defaultdict(lambda: defaultdict(list))
+    for path in log_files(run, "history"):
+        with path.open(newline="") as stream:
+            reader = csv.DictReader(stream)
+            if "val_log1p_rmse" not in (reader.fieldnames or ()):
+                continue
+            for row in reader:
+                models[row["mode"]][row["arm"], row["fold"]].append(row)
+
+    for mode, groups in models.items():
+        trajectories = [
+            (key, history)
+            for key, history in sorted(groups.items())
+            if any(row.get("val_loss") for row in history)
+        ]
+        if not trajectories:
+            continue
+        fig = Figure(figsize=(13, 9), layout="constrained")
+        axes = fig.subplots(3, 3, squeeze=False).ravel()
+        selection_labels = []
+        for (arm, fold), history in trajectories:
+            epochs = np.arange(1, len(history) + 1)
+            selected = _test_epoch(history)
+            selected_row = history[selected - 1]
+            label = " / ".join(
+                filter(None, (arm, f"fold {fold}" if fold != "-1" else ""))
+            )
+            selection_labels.append(
+                f"{label + ': ' if label else ''}E{selected} "
+                f"({selected_row['stage']}, epoch {int(selected_row['epoch']) + 1})"
+            )
+            for name, ax in zip(METRICS, axes, strict=True):
+                values = np.array(
+                    [float(row.get(f"val_{name}") or "nan") for row in history]
+                )
+                (curve,) = ax.plot(epochs, values, linewidth=1.5)
+                color = curve.get_color()
+                ax.axvline(selected, color=color, linestyle="--", alpha=0.7)
+                if np.isfinite(values).any():
+                    index = np.argmin(np.where(np.isfinite(values), values, np.inf))
+                    ax.plot(
+                        epochs[index],
+                        values[index],
+                        marker="o",
+                        color=color,
+                        markersize=5,
+                    )
+                    curve.set_label(
+                        f"{label + ' · ' if label else ''}min E{epochs[index]}"
+                    )
+                else:
+                    curve.set_label(f"{label + ' · ' if label else ''}undefined")
+        for name, ax in zip(METRICS, axes, strict=True):
+            ax.set(title=name, xlabel="Epoch across stages (1-based)")
+            ax.grid(axis="y", alpha=0.2)
+            ax.legend(fontsize=8)
+        fig.suptitle(
+            f"{mode} · validation metrics\nDashed line: checkpoint used for test · "
+            + " | ".join(selection_labels)
+        )
+        _save(fig, run / "training/figures/validation", quote(mode, safe="") + ".png")
 
 
 def channel_plot(summary, directory):

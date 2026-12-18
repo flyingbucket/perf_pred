@@ -197,6 +197,8 @@ def test_cross_machine_two_targets_uses_validation(tmp_path):
     }
     ctx = _context(tmp_path, model="resnet-film")
     ctx.data = RunData(machines, pair_all(machines, loaded.pairing))
+    ctx.cfg.pipeline = "cross_machine"
+    ctx.cfg.checkpoint_metric = "val_macro_nrmse"
     ctx.pipeline_cfg = replace(loaded.pipeline, epochs=1)
     assert len(ctx.pipeline_cfg.train_pairs) == 4
     assert {(pair.src_machine, pair.dst_machine) for pair in ctx.data.pairs} >= {
@@ -208,6 +210,48 @@ def test_cross_machine_two_targets_uses_validation(tmp_path):
 
     history = _rows(tmp_path, "history.csv")
     assert len(history) == 1 and float(history[0]["val_loss"]) >= 0
+    # Re-evaluate the restored state on validation using the ordinary test scorer.
+    from perf_pred.evaluation.summary import summarize_metrics
+    from perf_pred.evaluation.report import validation_ranking
+    from perf_pred.evaluation.plots import loss_plot, validation_metric_plots
+    from perf_pred.evaluation import METRICS
+
+    (variant,) = ctx.variants()
+    model, aux = ctx.build(variant)
+    checkpoint = torch.load(tmp_path / "checkpoints/cross_machine_scratch.pt")
+    model.load_state_dict(checkpoint["model"])
+    validation = cross_machine._select(
+        ctx.data.pairs, loaded.pipeline.val_pairs, "validation"
+    )
+    scored = runner.evaluate(
+        ctx.env(variant), ctx.spec, model, aux, variant, validation, split="val"
+    )
+    tmp = tmp_path / "validation-check"
+    tmp.mkdir()
+    writer = Reporter(tmp)
+    writer.metrics(scored)
+    writer.close()
+    summary = summarize_metrics(tmp)
+    with summary.open(newline="") as stream:
+        expected = {
+            r["metric"]: r["mean"]
+            for r in csv.DictReader(stream)
+            if r["scope"] == "overall" and r["metric"] in METRICS
+        }
+    assert expected.keys() == set(METRICS)
+    for metric, value in expected.items():
+        assert float(history[0][f"val_{metric}"]) == pytest.approx(
+            float(value or "nan"), nan_ok=True
+        )
+    assert float(history[0]["train_macro_nrmse"]) >= 0
+    loss_plot(tmp_path, metric="macro_nrmse")
+    validation_ranking(tmp_path)
+    validation_metric_plots(tmp_path)
+    assert (tmp_path / "training/figures/validation/scratch.png").is_file()
+    assert (tmp_path / "training/figures/macro_nrmse.png").is_file()
+    with (tmp_path / "training/validation_selection.csv").open() as stream:
+        (selection,) = csv.DictReader(stream)
+    assert selection["mode"] == "scratch" and int(selection["epoch_1based"]) == 1
     rows = _rows(tmp_path)
     assert {(r["split"], r["src_machine"], r["dst_machine"]) for r in rows} == {
         ("test", "magi_tp", "magi_desktop")
