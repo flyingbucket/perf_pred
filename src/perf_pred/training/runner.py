@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -20,6 +20,7 @@ from perf_pred.evaluation.metrics import (
     rows_from_rates,
 )
 from perf_pred.models.baselines import fit_affine, identity
+from perf_pred.training.checkpoints import ValidationCheckpoints, restore
 from perf_pred.training.datasets import PairDataset, loader
 
 
@@ -58,6 +59,7 @@ class Env:
     probes_t: int
     device: torch.device
     history: Callable[[dict], None]
+    checkpoint_dir: Path
     target_probe_library: bool = False
 
 
@@ -164,12 +166,6 @@ def _epoch_scores(
     return dict(zip(scores, torch.stack(list(scores.values())).tolist(), strict=True))
 
 
-def _state(model) -> dict | None:
-    if model is None:
-        return None
-    return {k: v.detach().clone() for k, v in model.state_dict().items()}
-
-
 def fit(
     env: Env,
     spec,
@@ -186,7 +182,7 @@ def fit(
     seed: int | None = None,
     val_pairs: list[Pair] | None = None,
     patience: int = 0,
-) -> None:
+) -> Path | None:
     """Train one stage and restore its best finite validation score when available."""
     if not pairs:
         raise ValueError(f"stage {stage!r} has an empty training set")
@@ -208,8 +204,11 @@ def fit(
         if spec.fit_phases
         else [("", epochs)]
     )
+    macro_checkpoint = None
     for phase, count in phases:
-        _fit_phase(
+        if count == 0:
+            continue
+        macro_checkpoint = _fit_phase(
             env,
             spec,
             model,
@@ -225,6 +224,7 @@ def fit(
             validation,
             patience,
         )
+    return macro_checkpoint
 
 
 def _fit_phase(
@@ -244,7 +244,14 @@ def _fit_phase(
     patience,
 ):
     opt = _optimizer(spec, model, aux, env.cfg.weight_decay, lr or env.cfg.lr)
-    best, state, wait = None, None, 0
+    directory = env.checkpoint_dir / "validation" / env.cfg.pipeline / variant.name
+    if arm:
+        directory /= arm
+    if fold >= 0:
+        directory /= f"fold-{fold}"
+    archive = ValidationCheckpoints(directory / stage)
+    criterion = env.cfg.checkpoint_metric
+    wait = 0
     for epoch in range(epochs):
         scale = min(1.0, (epoch + 1) / max(env.cfg.warmup_epochs, 1))
         for group in opt.param_groups:
@@ -257,12 +264,7 @@ def _fit_phase(
             else {}
         )
         validation_fields = {f"val_{key}": value for key, value in val_scores.items()}
-        selection = validation_fields.get(env.cfg.checkpoint_metric)
-        improved = (
-            selection is not None
-            and math.isfinite(selection)
-            and (best is None or selection < best)
-        )
+        improved = criterion in archive.update(epoch + 1, validation_fields, model, aux)
         env.history(
             {
                 "pipeline": env.cfg.pipeline,
@@ -281,20 +283,22 @@ def _fit_phase(
                 "best_so_far": improved if validation is not None else None,
             }
         )
-        if selection is None:
+        if validation is None:
             continue
         if improved:
-            best, state, wait = selection, (_state(model), _state(aux)), 0
+            wait = 0
         else:
             wait += 1
             if patience and wait >= patience:
                 break
-    if epochs and validation is not None and state is None:
-        raise ValueError(f"no finite {env.cfg.checkpoint_metric} in stage {stage!r}")
-    if state is not None:
-        model.load_state_dict(state[0])
-        if aux is not None and state[1] is not None:
-            aux.load_state_dict(state[1])
+    if validation is None or not epochs:
+        return None
+    if criterion not in archive.best:
+        raise ValueError(f"no finite {criterion} in stage {stage!r}")
+    restore(archive.path(criterion), model, aux)
+    if criterion != "val_macro_nrmse" and "val_macro_nrmse" in archive.best:
+        return archive.path("val_macro_nrmse")
+    return None
 
 
 def _report_rows(env, pair, metric_rows, mode, split, arm, fold) -> list[dict]:

@@ -116,7 +116,7 @@ The run writes `experiments/<model>/<stamp>-<slug>/`:
   and samples. Model labels include the pipeline, split, and arm when needed
   to distinguish multiple evaluations of the same model.
 - `training/history/history.<mode>.csv`: one row per stage per epoch, with train and validation loss
-- `checkpoints/`: one `.pt` per trained variant and fold
+- `checkpoints/`: primary checkpoint per trained variant and fold, with validation minima under `checkpoints/validation/`
 - `config.json`, `run.json`: resolved hyperparameters and provenance
 
 Training writes `training/figures/loss.png` and `training/figures/macro_nrmse.png` from the epoch logs.
@@ -134,6 +134,15 @@ fold and arm). Epoch numbers on this figure count from one across training stage
 Undefined metrics have no minimum. Validation figures require history with these fields.
 This adds a forward pass over the training set each epoch. A missing validation set leaves
 validation fields empty. Older history files still produce their original loss plot.
+
+For each validated stage, `checkpoints/validation/<pipeline>/<mode>/` contains
+the stage directory (nested under arm and fold when applicable). Its `minima.csv`
+maps validation loss and each finite validation metric to a one-based stage epoch,
+value and checkpoint filename. Criteria reaching their minimum in the same epoch
+share a file. Ties keep the first epoch. Each snapshot includes backbone and
+auxiliary weights. When the primary criterion is validation loss, test reports
+also include `<mode>@val_macro_nrmse` for the final stage's lowest finite
+validation macro NRMSE. Both test rows use the same held-out pairs.
 
 Set `checkpoint_metric = "val_macro_nrmse"` in `[training]` to restore the epoch
 with the lowest validation macro NRMSE; the default is `"val_loss"`. Selection

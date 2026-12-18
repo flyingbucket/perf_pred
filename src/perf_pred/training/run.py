@@ -29,6 +29,7 @@ from perf_pred.models.static import fit_static_stats
 from perf_pred.models.variants import Variant
 from perf_pred.pairing import PairingCfg, pair_all
 from perf_pred.training import runner
+from perf_pred.training.checkpoints import restore
 from perf_pred.training.pipelines import get_pipeline
 from perf_pred.training.runner import Env
 
@@ -131,6 +132,7 @@ class RunContext:
             probes_t=self.data_cfg.bins["probe"],
             device=self.device,
             history=self.reporter.history,
+            checkpoint_dir=self.run_dir / "checkpoints",
             target_probe_library=self.spec.target_probe_library,
         )
 
@@ -172,6 +174,20 @@ class RunContext:
             },
             self.run_dir / "checkpoints" / f"{name}.pt",
         )
+
+    def test_checkpoints(self, env, model, aux, variant, pairs, macro_checkpoint):
+        self.save(model, aux, f"{self.cfg.pipeline}_{variant.name}")
+        self.reporter.metrics(
+            runner.evaluate(env, self.spec, model, aux, variant, pairs, split="test")
+        )
+        if macro_checkpoint is not None:
+            restore(macro_checkpoint, model, aux)
+            alternate = replace(variant, name=f"{variant.name}@val_macro_nrmse")
+            self.reporter.metrics(
+                runner.evaluate(
+                    env, self.spec, model, aux, alternate, pairs, split="test"
+                )
+            )
 
     def _n_probes(self) -> int:
         # The two machines' banks are concatenated along the probe axis.

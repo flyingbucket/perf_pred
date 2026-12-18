@@ -168,7 +168,7 @@ def validation_metric_plots(run: Path):
             ax.grid(axis="y", alpha=0.2)
             ax.legend(fontsize=8)
         fig.suptitle(
-            f"{mode} · validation metrics\nDashed line: checkpoint used for test · "
+            f"{mode} · validation metrics\nDashed line: primary checkpoint used for test · "
             + " | ".join(selection_labels)
         )
         _save(fig, run / "training/figures/validation", quote(mode, safe="") + ".png")

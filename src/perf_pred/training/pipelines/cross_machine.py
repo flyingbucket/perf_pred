@@ -110,7 +110,7 @@ def run(ctx) -> None:
     for variant in ctx.variants():
         env = ctx.env(variant)
         model, aux = ctx.build(variant)
-        runner.fit(
+        macro_checkpoint = runner.fit(
             env,
             ctx.spec,
             model,
@@ -123,7 +123,7 @@ def run(ctx) -> None:
             val_pairs=None if finetune else val,
         )
         if finetune:
-            runner.fit(
+            macro_checkpoint = runner.fit(
                 env,
                 ctx.spec,
                 model,
@@ -135,10 +135,7 @@ def run(ctx) -> None:
                 stage="finetune",
                 val_pairs=val,
             )
-        ctx.reporter.metrics(
-            runner.evaluate(env, ctx.spec, model, aux, variant, test, split="test")
-        )
-        ctx.save(model, aux, f"{ctx.cfg.pipeline}_{variant.name}")
+        ctx.test_checkpoints(env, model, aux, variant, test, macro_checkpoint)
     train = _select(pairs, cfg.training_pairs, "training")
     env = ctx.env()
     for name in ctx.spec.baselines:

@@ -1,3 +1,4 @@
+import csv
 from types import SimpleNamespace
 
 import pytest
@@ -40,7 +41,7 @@ def test_epoch_weights_partial_batch_and_reads_one_scalar(monkeypatch):
     (("val_loss", 1, 2), ("val_macro_nrmse", 2, 3)),
 )
 def test_selection_restores_monitor_and_stops_after_patience(
-    monkeypatch, criterion, best_weight, epochs_run
+    monkeypatch, tmp_path, criterion, best_weight, epochs_run
 ):
     model, aux = torch.nn.Linear(1, 1), torch.nn.Linear(1, 1)
     history = []
@@ -53,6 +54,7 @@ def test_selection_restores_monitor_and_stops_after_patience(
             checkpoint_metric=criterion,
         ),
         history=history.append,
+        checkpoint_dir=tmp_path,
     )
 
     def epoch(*args):
@@ -75,7 +77,7 @@ def test_selection_restores_monitor_and_stops_after_patience(
 
     monkeypatch.setattr(runner, "_epoch", epoch)
     monkeypatch.setattr(runner, "_epoch_scores", scores)
-    runner._fit_phase(
+    extra = runner._fit_phase(
         env,
         SimpleNamespace(no_decay=lambda *_: []),
         model,
@@ -94,3 +96,26 @@ def test_selection_restores_monitor_and_stops_after_patience(
     assert len(history) == epochs_run
     assert model.weight.item() == best_weight and aux.weight.item() == -best_weight
     assert history[best_weight - 1]["best_so_far"] is True
+    directory = tmp_path / "validation/test/m/fit"
+    for epoch in (1, 2):
+        state = torch.load(directory / f"epoch-{epoch}.pt", weights_only=True)
+        assert state["epoch_1based"] == epoch
+        assert state["model"]["weight"].item() == epoch
+        assert state["aux"]["weight"].item() == -epoch
+    assert extra == (directory / "epoch-2.pt" if criterion == "val_loss" else None)
+
+
+def test_metric_minima_share_snapshots_and_retire_superseded_epochs(tmp_path):
+    from perf_pred.training.checkpoints import ValidationCheckpoints
+
+    archive = ValidationCheckpoints(tmp_path)
+    model = torch.nn.Linear(1, 1)
+    for epoch, (a, b) in enumerate([(3, 4), (2, 4), (2, 1)], 1):
+        archive.update(epoch, {"a": a, "b": b, "silent": float("nan")}, model, None)
+    with (tmp_path / "minima.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [(r["metric"], r["epoch_1based"]) for r in rows] == [("a", "2"), ("b", "3")]
+    assert {p.name for p in tmp_path.glob("*.pt")} == {"epoch-2.pt", "epoch-3.pt"}
+    archive.update(4, {"a": 0, "b": 0}, model, None)
+    assert archive.path("a") == archive.path("b")
+    assert list(tmp_path.glob("*.pt")) == [archive.path("a")]

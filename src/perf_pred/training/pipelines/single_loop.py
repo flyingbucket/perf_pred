@@ -34,7 +34,7 @@ def run(ctx) -> None:
     for variant in ctx.variants():
         env = ctx.env(variant)
         model, aux = ctx.build(variant)
-        runner.fit(
+        macro_checkpoint = runner.fit(
             env,
             ctx.spec,
             model,
@@ -47,10 +47,7 @@ def run(ctx) -> None:
             val_pairs=val,
             patience=cfg.patience,
         )
-        ctx.reporter.metrics(
-            runner.evaluate(env, ctx.spec, model, aux, variant, test, split="test")
-        )
-        ctx.save(model, aux, f"{ctx.cfg.pipeline}_{variant.name}")
+        ctx.test_checkpoints(env, model, aux, variant, test, macro_checkpoint)
     env = ctx.env()
     for name in ctx.spec.baselines:
         ctx.reporter.metrics(runner.baseline(env, name, train, test, split="test"))
