@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from perf_pred.data.channels import order
+from perf_pred.data.index import KINDS
 from perf_pred.data.machines import MACHINES
 
 DEFAULT_CHANNELS: tuple[str, ...] = (
@@ -37,7 +38,7 @@ DATA_KEYS = (
     "max_missing_frac",
     "probe_names",
     "rate_scale",
-    "instruction_ref_bundles",
+    "schemes",
 )
 
 
@@ -109,19 +110,19 @@ class DataCfg:
     max_missing_frac: float = 0.1
     probe_names: tuple[str, ...] | None = None
     rate_scale: float = 1.0
-    instruction_ref_bundles: tuple[Path, ...] = ()
+    schemes: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.instruction_ref_bundles, (tuple, list)):
-            raise ValueError("instruction_ref_bundles must be a list of paths")
-        object.__setattr__(
-            self,
-            "instruction_ref_bundles",
-            tuple(
-                _path("instruction_ref_bundles", p)
-                for p in self.instruction_ref_bundles
-            ),
-        )
+        if self.schemes is not None:
+            if (
+                not isinstance(self.schemes, (list, tuple))
+                or not self.schemes
+                or any(name not in KINDS for name in self.schemes)
+            ):
+                raise ValueError(
+                    f"schemes must be a non-empty list drawn from {sorted(KINDS)}"
+                )
+            object.__setattr__(self, "schemes", tuple(dict.fromkeys(self.schemes)))
         object.__setattr__(
             self, "perfcount_root", _path("perfcount_root", self.perfcount_root)
         )

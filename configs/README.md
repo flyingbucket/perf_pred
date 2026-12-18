@@ -33,7 +33,9 @@ The remaining blocks:
   widths. Set `rate_scale` to multiply program and probe rates after cache loading.
   The default is 1. Set `probe_names = ["chase_dram", "tt_chained"]` to load only
   those probe programs, omit the key to load all probes, or use `[]` for
-  an empty probe library.
+  an empty probe library. Set `schemes = ["spec_2017", "probe"]` to select
+  those collection directories under `perfcount_root`. Omit `schemes` to
+  include all registered collections.
 - `[pairing]`: `PairingCfg`. An inline array of `{ src, dst }` tables picks
   machine directions for pipelines that use a single pair list.
 

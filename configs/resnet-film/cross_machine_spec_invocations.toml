@@ -53,10 +53,7 @@ backbone = { name = "resnet-film", aux_loss = true, aux_coef = 0.1, cosine_margi
 ranker = { mode = "ranker", input_mode = "concat" }
 
 [data]
-instruction_ref_bundles = [
-  "data/instruction_ref/20261217T112921Z-tp-ref12",
-  "data/instruction_ref/20261217T112922Z-desktop-ref12",
-]
+schemes = ["spec_2017", "probe"]
 cache_dir = "data/cache/spec2017-invocations"
 machines = [
   "x86_desktop_heterogeneous_cpu0",

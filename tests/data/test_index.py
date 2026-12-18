@@ -24,6 +24,26 @@ def test_magi_spec_phase_maps_train_test_ref():
     )
 
 
+@pytest.mark.parametrize(
+    ("suffix", "phase"), [("train", -2), ("test", -1), ("ref0", 0), ("ref4", 4)]
+)
+def test_spec_inputs_use_the_shared_pairing_key(tmp_path, suffix, phase):
+    path = (
+        tmp_path
+        / "magi_tp/spec_2017/spec_2017_4.2GHz"
+        / f"aligned_spec_502.gcc_r_4.2GHz_{suffix}.csv"
+    )
+    path.parent.mkdir(parents=True)
+    path.touch()
+    (file,) = scan(tmp_path)
+    assert (file.machine, file.bench, file.freq, file.phase) == (
+        "magi_tp",
+        "502.gcc_r",
+        "4.2GHz",
+        phase,
+    )
+
+
 def test_magi_hybrid_and_probe_are_phase_zero():
     h = parse_path(
         ROOT,

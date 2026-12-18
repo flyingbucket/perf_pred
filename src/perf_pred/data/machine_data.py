@@ -18,7 +18,6 @@ import numpy as np
 from perf_pred.data.channels import validate
 from perf_pred.data.decoder import ShortSeries, decode
 from perf_pred.data.index import ParsedFile, scan
-from perf_pred.data.instruction_ref import spec2017_files
 from perf_pred.data.machinedata_cache import cache_tag, fingerprint, load, save
 from perf_pred.data.machines import host_of
 from perf_pred.data.paths import MACHINES_ROOT, machine_toml, static_toml
@@ -57,7 +56,7 @@ def load_machine(
     max_missing_frac: float = 0.1,
     machines_root: Path = MACHINES_ROOT,
     probe_names: Sequence[str] | None = None,
-    index: Sequence[ParsedFile] | None = None,
+    schemes: Sequence[str] | None = None,
 ) -> MachineData | None:
     """Load one machine, or ``None`` when no file exists or the drop limit hits.
 
@@ -76,8 +75,8 @@ def load_machine(
     host = host_of(machine)
     files = [
         file
-        for file in (scan(root) if index is None else index)
-        if file.machine == machine
+        for file in scan(root)
+        if file.machine == machine and (schemes is None or file.scheme in schemes)
     ]
     if probe_names is not None:
         selected = set(probe_names)
@@ -199,8 +198,6 @@ def load_data(cfg) -> list[MachineData]:
     """
     loaded: list[MachineData] = []
     scale = getattr(cfg, "rate_scale", 1.0)
-    bundles = getattr(cfg, "instruction_ref_bundles", ())
-    index = spec2017_files(cfg.perfcount_root, bundles) if bundles else None
     for machine in cfg.machines:
         machine_data = load_machine(
             cfg.perfcount_root,
@@ -211,7 +208,7 @@ def load_data(cfg) -> list[MachineData]:
             max_missing_frac=cfg.max_missing_frac,
             machines_root=cfg.machines_root,
             probe_names=getattr(cfg, "probe_names", None),
-            index=index,
+            schemes=getattr(cfg, "schemes", None),
         )
         if machine_data is None:
             warnings.warn(

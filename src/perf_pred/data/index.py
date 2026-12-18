@@ -31,6 +31,9 @@ KINDS: dict[str, str] = {
 FILE_RE = re.compile(
     r"^aligned_(?:spec|dacapo|hybrid|probe)_(?P<body>.+)_phase(?P<phase>\d+)\.csv$"
 )
+SPEC_INPUT_RE = re.compile(
+    r"^aligned_spec_(?P<body>.+)_(?P<size>train|test|ref(?P<invocation>\d+))\.csv$"
+)
 CPU_RE = re.compile(r"^(?P<stem>.+)_cpu(?P<cpu>\d+)$")
 FREQ_RE = re.compile(r"^\d+\.\d+GHz$")
 
@@ -60,7 +63,17 @@ def parse_path(root: Path, path: Path) -> ParsedFile | None:
         return None
     match = FILE_RE.match(name)
     if match is None:
-        return None
+        match = SPEC_INPUT_RE.match(name) if scheme == "spec_2017" else None
+        if match is None:
+            return None
+        # Nonnegative phases identify ref invocations on both Magi and PerfCount.
+        phase = (
+            int(match["invocation"])
+            if match["invocation"]
+            else {"train": -2, "test": -1}[match["size"]]
+        )
+    else:
+        phase = PHASE_BASE.get(scheme, 0) + int(match["phase"])
 
     body = match["body"]
     cpu = None
@@ -84,7 +97,7 @@ def parse_path(root: Path, path: Path) -> ParsedFile | None:
         scheme=scheme,
         bench=bench,
         freq=freq,
-        phase=PHASE_BASE.get(scheme, 0) + int(match["phase"]),
+        phase=phase,
     )
 
 
@@ -92,7 +105,7 @@ def scan(root: Path) -> list[ParsedFile]:
     """Walk ``root``, parse every CSV, reject duplicate keys, sort the result."""
     parsed = [
         file
-        for path in sorted(Path(root).rglob("*.csv"))
+        for path in Path(root).glob("*/*/*/aligned_*.csv")
         if (file := parse_path(root, path)) is not None
     ]
     parsed.sort()

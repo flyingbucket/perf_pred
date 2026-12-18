@@ -147,7 +147,7 @@ def test_load_data_forwards_the_config_to_load_machine(monkeypatch):
         "max_missing_frac": cfg.max_missing_frac,
         "machines_root": cfg.machines_root,
         "probe_names": None,
-        "index": None,
+        "schemes": None,
     }
 
 
@@ -157,6 +157,18 @@ def test_load_data_names_every_channel_in_config(cfg_with_csv_root):
     phases = next(iter(bench.values()))
     series = next(iter(phases.values()))
     assert series.rates.shape[0] == len(cfg_with_csv_root.channels) == len(HEADERS)
+
+
+def test_scheme_selection_keeps_spec_and_probes(cfg_with_csv_root):
+    cfg = cfg_with_csv_root
+    host = cfg.perfcount_root / "magi_tp"
+    _write_csv(host / "hybrid/freq/aligned_hybrid_cfg001_4.2GHz_phase0.csv")
+    _write_csv(host / "probe/freq/aligned_probe_probe_a_4.2GHz_phase0.csv")
+    assert set(load_data(cfg)[0].data) == {"bench_a", "cfg001"}
+    cfg.schemes = ("spec_2017", "probe")
+    (selected,) = load_data(cfg)
+    assert set(selected.data) == {"bench_a"}
+    assert selected.probe_library.names() == ("probe_a",)
 
 
 def test_probe_names_filter_disk_library_and_keep_recorded_frequencies(
