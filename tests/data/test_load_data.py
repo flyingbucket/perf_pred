@@ -147,6 +147,7 @@ def test_load_data_forwards_the_config_to_load_machine(monkeypatch):
         "max_missing_frac": cfg.max_missing_frac,
         "machines_root": cfg.machines_root,
         "probe_names": None,
+        "index": None,
     }
 
 

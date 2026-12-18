@@ -37,6 +37,7 @@ DATA_KEYS = (
     "max_missing_frac",
     "probe_names",
     "rate_scale",
+    "instruction_ref_bundles",
 )
 
 
@@ -108,8 +109,19 @@ class DataCfg:
     max_missing_frac: float = 0.1
     probe_names: tuple[str, ...] | None = None
     rate_scale: float = 1.0
+    instruction_ref_bundles: tuple[Path, ...] = ()
 
     def __post_init__(self) -> None:
+        if not isinstance(self.instruction_ref_bundles, (tuple, list)):
+            raise ValueError("instruction_ref_bundles must be a list of paths")
+        object.__setattr__(
+            self,
+            "instruction_ref_bundles",
+            tuple(
+                _path("instruction_ref_bundles", p)
+                for p in self.instruction_ref_bundles
+            ),
+        )
         object.__setattr__(
             self, "perfcount_root", _path("perfcount_root", self.perfcount_root)
         )

@@ -27,7 +27,7 @@ from perf_pred.pairing.spec import MachinePair, PairingCfg
 
 PAIRING_KEYS = ("mode", "phase_match", "length_tol", "pairs")
 PAIR_KEYS = ("src", "dst", "phase_match", "length_tol")
-PHASE_MODES = ("all", "length")
+PHASE_MODES = ("all", "length", "same")
 
 
 def _mode(value: Any) -> str:

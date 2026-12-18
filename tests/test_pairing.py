@@ -71,6 +71,12 @@ def test_unknown_phase_mode_names_the_field():
         phase_combinations(_phases(p0=1), _phases(p0=1), "closest", 0.1)
 
 
+def test_same_phase_preserves_only_shared_workloads():
+    assert phase_combinations(
+        {-2: None, 0: None, 1: None}, {-2: None, 1: None}, "same", 0
+    ) == [(-2, -2), (1, 1)]
+
+
 # --- directed rule ----------------------------------------------------------
 
 
