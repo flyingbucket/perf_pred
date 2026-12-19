@@ -1,0 +1,93 @@
+slug = "spec-invocations-affine-skip"
+description = "Fit a frozen log-affine prior on the training pairs, then learn shape and gain corrections."
+
+[training]
+pipeline = "cross_machine"
+device = "cuda"
+num_workers = 0
+threads = 1
+batch_size = 32
+lr = 3e-4
+weight_decay = 1e-2
+lam = 0.1
+seed = 42
+modes = [
+  "scratch",
+  "uniform",
+  "ranker-raw",
+  "ranker-concat",
+  "ranker-concat-cosine",
+]
+mode_workers = 4
+warmup_epochs = 2
+
+[[model]]
+variant_name = "scratch"
+backbone = { name = "resnet_sep", skip_prior = "affine", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "scratch", input_mode = "raw" }
+
+[[model]]
+variant_name = "uniform"
+backbone = { name = "resnet_sep", skip_prior = "affine", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "uniform", input_mode = "raw" }
+
+[[model]]
+variant_name = "ranker-raw"
+backbone = { name = "resnet_sep", skip_prior = "affine", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "ranker", input_mode = "raw" }
+
+[[model]]
+variant_name = "ranker-concat"
+backbone = { name = "resnet_sep", skip_prior = "affine", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "ranker", input_mode = "concat" }
+
+[[model]]
+variant_name = "ranker-concat-cosine"
+backbone = { name = "resnet_sep", skip_prior = "affine", aux_loss = true, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "ranker", input_mode = "concat" }
+
+[data]
+schemes = ["spec_2017", "probe"]
+cache_dir = "data/cache/spec2017-invocations"
+machines = [
+  "x86_desktop_heterogeneous_cpu0",
+  "x86_server",
+  "magi_tp",
+  "magi_desktop",
+]
+channels = [
+  "branches",
+  "branch_misses",
+  "l1_dcache_loads",
+  "l1_dcache_load_misses",
+  "dtlb_load_misses",
+  "cache_references",
+  "cache_misses",
+  "l1_icache_load_misses",
+  "itlb_load_misses",
+  "dtlb_loads",
+  "cycles",
+  "ref_cycles",
+]
+max_missing_frac = 0.1
+# Use all available destination probes.
+
+[data.bins]
+spec = 1024
+hybrid = 1024
+probe = 64
+
+[pairing]
+mode = "directed"
+phase_match = "same"
+
+[training.cross_machine]
+epochs = 60
+train_pairs = [
+  { src = "x86_desktop_heterogeneous_cpu0", dst = "magi_desktop" },
+  { src = "x86_server", dst = "magi_desktop" },
+  { src = "x86_desktop_heterogeneous_cpu0", dst = "magi_tp" },
+  { src = "x86_server", dst = "magi_tp" },
+]
+val_pairs = [{ src = "magi_desktop", dst = "magi_tp" }]
+test_pairs = [{ src = "magi_tp", dst = "magi_desktop" }]
