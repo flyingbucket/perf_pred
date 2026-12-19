@@ -51,7 +51,7 @@ _AUX_KEYS = {
     "aux_coef": "aux_coef",
 }
 _RANKER_KEYS = {"input_mode": "ranker_input_mode"}
-_MODEL_KEYS = _BACKBONE_KEYS | _AUX_KEYS.keys() | {"name", "shape_fraction"}
+_MODEL_KEYS = _BACKBONE_KEYS | _AUX_KEYS.keys() | {"name", "shape_fraction", "skip_prior"}
 
 
 def _table(value: Any, name: str, keys: AbstractSet[str]) -> dict[str, Any]:
@@ -67,6 +67,8 @@ def _model_params(
 ) -> dict[str, Any]:
     resnet = name in {"resnet-film", "resnet_sep", "gaussian_cvae"}
     backbone_keys = _BACKBONE_KEYS | (_AUX_KEYS.keys() if resnet else set())
+    if name == "resnet_sep":
+        backbone_keys |= {"skip_prior"}
     if name == "gaussian_cvae":
         backbone_keys |= {"shape_fraction"}
     backbone = _table(backbone, f"{prefix}.backbone", backbone_keys)

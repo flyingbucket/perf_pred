@@ -186,6 +186,8 @@ def fit(
     """Train one stage and restore its best finite validation score when available."""
     if not pairs:
         raise ValueError(f"stage {stage!r} has an empty training set")
+    if spec.initialize_prior is not None:
+        spec.initialize_prior(model, pairs)
     data = loader(
         _dataset(env, pairs),
         env.cfg.batch_size,

@@ -49,6 +49,7 @@ class RunCfg:
     stem_channels: int = 32
     probe_hidden: int = 24
 
+    skip_prior: str = "identity"
     shape_fraction: float = 0.0
     ranker_input_mode: str = "raw"
     ranker_aux_loss: bool = False
@@ -59,6 +60,8 @@ class RunCfg:
     def __post_init__(self) -> None:
         if self.checkpoint_metric not in {"val_loss", "val_macro_nrmse"}:
             raise ValueError("checkpoint_metric must be val_loss or val_macro_nrmse")
+        if self.skip_prior not in {"identity", "affine"}:
+            raise ValueError("skip_prior must be identity or affine")
         if not 0 <= self.shape_fraction < 1:
             raise ValueError("shape_fraction must be in [0, 1)")
         if self.mode_workers is not None and (

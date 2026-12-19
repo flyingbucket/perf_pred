@@ -54,3 +54,5 @@ class ModelSpec:
     batch_objective: Callable[..., tuple[Tensor, Any]] | None = None
     #: Configure trainable parameters before yielding each phase and its epoch budget.
     fit_phases: Callable[..., Iterator[tuple[str, int]]] | None = None
+    #: Initialize a training-data-dependent prior using only this fit's training pairs.
+    initialize_prior: Callable[..., None] | None = None

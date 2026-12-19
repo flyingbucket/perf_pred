@@ -282,3 +282,43 @@ def test_gaussian_phases_freeze_shape_and_ranker_during_amplification():
     )
     assert not any(p.requires_grad for p in aux.parameters())
     assert list(phases) == [] and model.phase == "joint"
+
+
+def test_affine_sep_initializes_from_training_pairs_and_restores_prior():
+    from perf_pred.models.baselines import fit_affine
+
+    spec = get_model("resnet_sep")
+    variant = spec.variants["scratch"]
+    cfg = SimpleNamespace(skip_prior="affine")
+    model = spec.build(cfg, variant, C)
+    batch = _batch()
+    source = torch.linspace(0, 0.5, 32).expand(2, C, -1).clone()
+    target = source.square() * torch.arange(1, C + 1)[None, :, None]
+    train = [
+        SimpleNamespace(src_rate=x.numpy(), dst_rate=y.numpy())
+        for x, y in zip(source, target)
+    ]
+    spec.initialize_prior(model, train)
+    independent = fit_affine(train)
+    source[0, 0] = 0
+    batch.x = source.log1p()
+    expected = torch.stack(
+        [
+            torch.from_numpy(
+                independent.predict(SimpleNamespace(src_rate=x.numpy())).rates
+            )
+            for x in source
+        ]
+    ).float()
+    logged, _ = spec.forward(model, None, batch, "off")
+    torch.testing.assert_close(logged.expm1(), expected, rtol=2e-5, atol=3e-8)
+    spec.prediction_loss(logged, batch.gr, 0.1).backward()
+    for head in (model.rate_head, model.amplitude[-1]):
+        assert (
+            torch.isfinite(head.weight.grad).all() and head.weight.grad.abs().sum() > 0
+        )
+    restored = spec.build(cfg, variant, C)
+    restored.load_state_dict(model.state_dict())
+    spec.initialize_prior(restored, [])  # Subsequent stages keep the fitted prior.
+    torch.testing.assert_close(restored.affine_coefs, model.affine_coefs)
+    assert "affine_coefs" not in dict(model.named_parameters())

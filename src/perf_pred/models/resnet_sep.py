@@ -7,6 +7,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from perf_pred.models.baselines import EPS as AFFINE_EPS
+from perf_pred.models.baselines import fit_affine
 from perf_pred.models.resnet import WIDTH, ProgressResNet
 from perf_pred.models.resnet_spec import RESNET_SPEC, probe_context
 
@@ -22,8 +24,12 @@ def time_distribution(rates):
 
 
 class SeparatedResNet(ProgressResNet):
-    def __init__(self, channels):
+    def __init__(self, channels, skip_prior="identity"):
         super().__init__(channels)
+        self.register_buffer(
+            "affine_coefs",
+            torch.full((channels, 2), torch.nan) if skip_prior == "affine" else None,
+        )
         self.amplitude = nn.Sequential(
             nn.Linear(channels + 64 + WIDTH, 64),
             nn.ReLU(),
@@ -34,6 +40,12 @@ class SeparatedResNet(ProgressResNet):
 
     def forward(self, batch, aux, mode, collect_tokens=False):
         rates = batch.x.expm1()
+        if self.affine_coefs is not None:
+            slope, bias = self.affine_coefs.T.unbind()
+            rates = (
+                (slope[:, None] * (rates + AFFINE_EPS).log() + bias[:, None]).exp()
+                - AFFINE_EPS
+            ).clamp_min(0)
         mean = rates.mean(-1)
         prior = time_distribution(rates)
         bins = rates.shape[-1]
@@ -46,14 +58,34 @@ class SeparatedResNet(ProgressResNet):
         )
         for block in self.blocks:
             z = block(z, static, probe)
-        log_shape = (prior + PROB_EPS).log() + self.rate_head(z)
-        shape = log_shape.softmax(-1) * bins
+        delta = self.rate_head(z)
         log_mean = (mean + RATE_EPS).log()
         features = torch.cat([log_mean, static, z.mean(-1)], -1)
         # Positive floor lets a silent source channel acquire target mass.
         gain = self.amplitude(features).clamp(-20, 20)
-        amplitude = mean.clamp_min(1e-8) * gain.exp()
+        if self.affine_coefs is None:
+            shape = ((prior + PROB_EPS).log() + delta).softmax(-1) * bins
+            amplitude = mean.clamp_min(1e-8) * gain.exp()
+        else:
+            # Center the smoothed corrections at zero to recover affine exactly
+            # at initialization, including zero bins and silent channels.
+            mass = (
+                prior + (prior + PROB_EPS) * delta.clamp(-20, 20).expm1()
+            ).clamp_min(0)
+            shape = time_distribution(mass) * bins
+            amplitude = (mean + (mean + 1e-8) * gain.expm1()).clamp_min(0)
         return torch.log1p(amplitude.unsqueeze(-1) * shape), weights, tokens
+
+
+def _initialize_prior(model, pairs):
+    coefs = model.affine_coefs
+    if coefs is not None and not coefs.isfinite().all():
+        fitted = coefs.new_tensor(fit_affine(pairs).coefs)
+        if not fitted.isfinite().all():
+            raise ValueError(
+                "affine prior needs a finite fit for each training channel"
+            )
+        coefs.copy_(fitted)
 
 
 def separated_loss(logged, target, lam):
@@ -88,7 +120,10 @@ def _training_forward(model, aux, batch, mode):
 RESNET_SEP_SPEC = replace(
     RESNET_SPEC,
     name="resnet_sep",
-    build=lambda cfg, variant, channels: SeparatedResNet(channels),
+    build=lambda cfg, variant, channels: SeparatedResNet(
+        channels, getattr(cfg, "skip_prior", "identity")
+    ),
+    initialize_prior=_initialize_prior,
     forward=_forward,
     training_forward=_training_forward,
     prediction_loss=separated_loss,
