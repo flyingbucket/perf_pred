@@ -9,13 +9,14 @@ import torch
 import torch.nn.functional as F
 
 from perf_pred.config import RunCfg, build_cfg, load_experiment
-from perf_pred.evaluation.metrics import EPS, rate_errors
+from perf_pred.evaluation.metrics import rate_errors
 from perf_pred.models.resnet_spec import RESNET_SPEC
 from perf_pred.training.checkpoints import restore
 from perf_pred.training.datasets import PairDataset, loader
 from perf_pred.training.pipelines.cross_machine import _select
 from perf_pred.training.run import load_run_data
 
+HISTORICAL_RATE_EPS = 1e-6
 CONFIG = Path("configs/resnet-film")
 BASE = CONFIG / "cross_machine_spec_invocations_proj_cosine.toml"
 SMALL = CONFIG / "spec_small_six.toml"
@@ -65,12 +66,14 @@ def truth_table(args):
                     "pairs": len(y),
                     "silent": int((mean == 0).sum()),
                     "zero_bin_fraction": (y == 0).mean(),
-                    "positive_below_eps": ((y > 0) & (y <= EPS)).mean(),
+                    "positive_below_eps": ((y > 0) & (y <= HISTORICAL_RATE_EPS)).mean(),
                     "majority_zero_curves": int((density < 0.5).sum()),
                     "mean_rate_median": np.median(mean),
                     "top_one_pct_mass_median": np.median(peak_share),
-                    "eps_uniform_weight_median": np.median(EPS / (EPS + mean)),
-                    "eps_dominant_curves": int((mean < EPS).sum()),
+                    "eps_uniform_weight_median": np.median(
+                        HISTORICAL_RATE_EPS / (HISTORICAL_RATE_EPS + mean)
+                    ),
+                    "eps_dominant_curves": int((mean < HISTORICAL_RATE_EPS).sum()),
                 }
             )
     save(args.out / "target_audit.csv", rows)

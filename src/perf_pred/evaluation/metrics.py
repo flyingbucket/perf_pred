@@ -12,7 +12,21 @@ from torch import Tensor
 if TYPE_CHECKING:
     from perf_pred.models.baselines import Pred
 
-EPS = 1e-6
+# Fraction of probability mass assigned to a uniform distribution for finite KL.
+KL_UNIFORM_MASS = 1e-6
+
+
+def _time_distribution(weights: Tensor) -> Tensor:
+    total = weights.sum(dim=-1, keepdim=True)
+    active = total > 0
+    probability = weights / torch.where(active, total, 1.0)
+    return torch.where(active, probability, 1.0 / weights.size(-1))
+
+
+def _kl_distribution(weights: Tensor) -> Tensor:
+    return (1.0 - KL_UNIFORM_MASS) * _time_distribution(weights) + (
+        KL_UNIFORM_MASS / weights.size(-1)
+    )
 
 
 def rate_errors(pred_log1p: Tensor, gt_rates: Tensor) -> tuple[Tensor, Tensor]:
@@ -21,16 +35,14 @@ def rate_errors(pred_log1p: Tensor, gt_rates: Tensor) -> tuple[Tensor, Tensor]:
     # expm1(x) = exp(x) * (1 - exp(-x)); shift the sum by its maximum.
     shift = clipped.amax(dim=-1, keepdim=True).detach()
     fraction = -torch.expm1(-clipped)
-    mass = torch.exp(-shift) + (torch.exp(clipped - shift) * fraction).sum(
-        dim=-1, keepdim=True
-    )
+    shifted_rates = torch.exp(clipped - shift) * fraction
+    mass = torch.exp(-shift) + shifted_rates.sum(dim=-1, keepdim=True)
     log_total = (shift + mass.log()).squeeze(-1)
     err = (log_total - torch.log1p(gt_rates.sum(-1))).abs()
-    log_smoothed = clipped + (fraction + EPS * torch.exp(-clipped)).log()
-    log_q = log_smoothed.log_softmax(dim=-1)
-    p = gt_rates + EPS
-    p = p / p.sum(dim=-1, keepdim=True)
-    shape = (p * (p.log() - log_q)).sum(dim=-1)
+    # A common factor exp(-shift) cancels when normalizing each prediction.
+    q = _kl_distribution(shifted_rates)
+    p = _kl_distribution(gt_rates)
+    shape = (p * (p.log() - q.log())).sum(dim=-1)
     return err, shape
 
 
@@ -87,10 +99,7 @@ def nrmse_terms(pred: Tensor, target: Tensor) -> tuple[Tensor, Tensor]:
 def _channel_terms(pred, target):
     pred, target = pred.double(), target.double()
     a, b = pred.mean(-1), target.mean(-1)
-    p, q = (
-        x / x.sum(-1, keepdim=True).clamp_min(torch.finfo(x.dtype).tiny)
-        for x in (pred, target)
-    )
+    p, q = _time_distribution(pred), _time_distribution(target)
     distance = (p - q).cumsum(-1).abs()[..., :-1].sum(-1) / max(1, pred.size(-1) - 1)
     valid = (a > 0) & (b > 0)
     silent_target = b == 0

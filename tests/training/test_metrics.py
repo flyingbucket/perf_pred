@@ -96,3 +96,30 @@ def test_large_logged_predictions_keep_loss_gradients_and_metrics_finite():
     scored = scores_from_log1p(pred.detach(), target)
     assert all(np.isfinite(value) for value in scored.values())
     assert scored["total_rate_logratio"] == pytest.approx(1100 - np.log1p(20))
+
+
+def test_shape_metrics_preserve_tiny_channels_and_ignore_independent_scales():
+    from perf_pred.evaluation.metrics import KL_UNIFORM_MASS
+
+    pred = np.array([[1.0, 0.0, 0.0, 0.0]])
+    target = np.array([[0.0, 0.0, 0.0, 1.0]])
+    alpha = KL_UNIFORM_MASS
+    expected = (1 - alpha) * np.log((1 - alpha + alpha / 4) / (alpha / 4))
+    for pred_scale, target_scale in [(1, 1), (1e-12, 1e-10), (1e4, 1e-9)]:
+        scores = metrics(_pred(pred * pred_scale), _pred(target * target_scale))
+        assert scores["shape_kl"] == pytest.approx(expected, rel=1e-6)
+        assert scores["shape_w1"] == pytest.approx(1.0)
+
+
+def test_entirely_silent_prediction_uses_uniform_kl_and_excludes_w1():
+    target = torch.tensor([[0.0, 0.0, 1e-10, 0.0]])
+    for z in (0.0, -0.1):
+        logged = torch.full_like(target, z, requires_grad=True)
+        loss, _, shape = demo_loss(logged, target, lam=0.1)
+        assert float(shape.detach()) == pytest.approx(np.log(4), abs=2e-5)
+        loss.backward()
+        assert logged.grad.isfinite().all()
+    scores = metrics(_pred([[0.0] * 4]), _pred(target.numpy()))
+    assert np.isnan(scores["shape_w1"])
+    assert scores["one_silent_fraction"] == 1
+    assert metrics(_pred([[0.0] * 4]), _pred([[0.0] * 4]))["shape_kl"] == 0

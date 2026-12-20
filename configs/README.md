@@ -205,6 +205,15 @@ machine-conditioned affine head maps its mean and variance to rate units.
 The point metrics use the nonnegative projection of the prior predictive mean.
 For this family `training.lam` weights latent KL.
 
+For `shape_kl`, normalize each rate curve over time (uniform if all zero),
+then mix in a uniform distribution with total weight 1e-6 on each side.
+This keeps KL finite and independent of each curve's amplitude. Older runs
+added 1e-6 in rate units to every bin. Rescore their checkpoints before
+comparing KL across definitions. ResNet-FiLM uses this same KL in its loss.
+With `data.channel_scales`, ranker-proj compares predictions and targets in
+amplified units during backpropagation. Validation selection and reported
+metrics use the original units.
+
 Channel rows in `metrics.*.csv` retain the numerator and denominator of each
 score. The summary pools these within each channel and scope, then averages
 defined channels equally. `macro_nrmse` divides summed per-pair RMSEs by summed
