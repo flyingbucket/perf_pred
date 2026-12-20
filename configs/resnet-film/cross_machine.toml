@@ -1,0 +1,57 @@
+slug = "arm-server-zero-shot"
+description = "Train on ARM desktop and edge, then predict the unseen ARM server."
+
+[training]
+pipeline = "cross_machine"
+device = "cuda"
+num_workers = 0
+threads = 1
+batch_size = 8
+lr = 3e-4
+weight_decay = 1e-2
+lam = 0.1
+seed = 42
+modes = ["scratch", "uniform", "ranker"]
+warmup_epochs = 2
+
+[[model]]
+variant_name = "scratch"
+backbone = { name = "resnet-film", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "scratch", input_mode = "raw" }
+
+[[model]]
+variant_name = "uniform"
+backbone = { name = "resnet-film", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "uniform", input_mode = "raw" }
+
+[[model]]
+variant_name = "ranker"
+backbone = { name = "resnet-film", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "ranker", input_mode = "raw" }
+
+[data]
+machines = ["arm_desktop", "arm_edge_heterogeneous_cpu1", "arm_server"]
+channels = ["cycles", "branches", "branch_misses",
+            "l1_dcache_loads", "l1_dcache_load_misses", "dtlb_load_misses"]
+max_missing_frac = 0.1
+
+[data.bins]
+spec = 1024
+hybrid = 1024
+probe = 64
+
+[pairing]
+mode = "directed"
+phase_match = "all"
+length_tol = 0.1
+
+[training.cross_machine]
+epochs = 60
+pretrain_pairs = [
+    { src = "arm_desktop", dst = "arm_edge_heterogeneous_cpu1" },
+    { src = "arm_edge_heterogeneous_cpu1", dst = "arm_desktop" },
+]
+test_pairs = [
+    { src = "arm_desktop", dst = "arm_server" },
+    { src = "arm_edge_heterogeneous_cpu1", dst = "arm_server" },
+]

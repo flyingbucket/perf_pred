@@ -7,9 +7,8 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from perf_pred.models.cnn import ProgressCNN
+from perf_pred.models.cnn import ProgressCNN, Ranker
 from perf_pred.models.cnn import reconstruct as cnn_reconstruct
-from perf_pred.models.ranker import Ranker
 from perf_pred.models.spec import ModelSpec, Prediction
 from perf_pred.models.variants import (
     CNN_BASELINES,

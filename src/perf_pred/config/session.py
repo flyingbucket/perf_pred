@@ -5,7 +5,7 @@ One run is one directory::
     experiments/<model>/<stamp>-<slug>/
         config.json   resolved hyperparameters (frozen copy of the run)
         run.json      auto-detected status label (git sha, branch, dirty, command)
-        checkpoints/  tb/  report.json  report.md
+        checkpoints/  training/  evaluation/
 
 The ``git`` block in ``run.json`` is never written by hand: it is detected
 from the working tree at run start, so a checkpoint always has a code version
@@ -20,7 +20,7 @@ import json
 import subprocess
 import sys
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +32,7 @@ def git_state(cwd: Path | str = Path(".")) -> dict[str, Any]:
 
     def _git(*args: str) -> str:
         proc = subprocess.run(
-            ["git", *args], cwd=str(cwd), capture_output=True, text=True
+            ["git", *args], cwd=str(cwd), capture_output=True, text=True, check=False
         )
         return proc.stdout.strip() if proc.returncode == 0 else ""
 
@@ -47,13 +47,13 @@ def git_state(cwd: Path | str = Path(".")) -> dict[str, Any]:
     }
 
 
-def file_sha256(path: Path) -> str:
+def file_sha256(path: Path | str) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def default_stamp(now: datetime | None = None) -> str:
     """UTC run stamp, e.g. ``20261208T153000Z``."""
-    return (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    return (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
 
 
 def run_dir(run_root: Path | str, model: str, slug: str, stamp: str) -> Path:
@@ -76,7 +76,7 @@ def write_run_meta(
         "run_id": run_dir.name,
         "model": getattr(cfg, "model", None),
         "slug": getattr(cfg, "slug", None),
-        "started_at": datetime.now(timezone.utc).isoformat(),
+        "started_at": datetime.now(UTC).isoformat(),
         "git": git_state(),
         "config_file": str(config_path) if config_path else None,
         "config_sha256": file_sha256(config_path)

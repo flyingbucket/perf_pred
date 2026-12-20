@@ -111,9 +111,7 @@ def test_resolve_maps_unified_names_to_headers():
 def test_loader_accepts_a_new_column_without_code_change(tmp_path):
     path = _write_map(
         tmp_path,
-        "machine,cycles,new_event\n"
-        "m1,cpu_cycles,new_col\n"
-        "m2,cpu_cycles,\n",
+        "machine,cycles,new_event\nm1,cpu_cycles,new_col\nm2,cpu_cycles,\n",
     )
     event_map = load_event_map(path)
     assert event_map.events == ("cycles", "new_event")

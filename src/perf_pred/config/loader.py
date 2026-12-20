@@ -5,16 +5,195 @@ from __future__ import annotations
 import re
 import tomllib
 import types
-from dataclasses import dataclass, fields, is_dataclass
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from perf_pred.config.data import DataCfg, parse_data_cfg
 from perf_pred.config.pairing import parse_pairing_cfg
+from perf_pred.config.run_cfg import ModelVariantCfg, RunCfg
 from perf_pred.pairing.spec import PairingCfg
 
 META_KEYS = ("model", "pipeline", "slug", "description")
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+_TRAINING_KEYS = {
+    "device",
+    "num_workers",
+    "threads",
+    "mode_workers",
+    "deterministic",
+    "batch_size",
+    "lr",
+    "weight_decay",
+    "lam",
+    "seed",
+    "modes",
+    "warmup_epochs",
+    "checkpoint_metric",
+    "stamp",
+    "run_root",
+}
+_BACKBONE_KEYS = {
+    "tokens",
+    "patch",
+    "d_model",
+    "n_heads",
+    "n_layers",
+    "dropout",
+    "window",
+    "stem_channels",
+    "probe_hidden",
+}
+_AUX_KEYS = {
+    "aux_loss": "ranker_aux_loss",
+    "cosine_margin": "ranker_cosine_margin",
+    "aux_coef": "aux_coef",
+}
+_RANKER_KEYS = {"input_mode": "ranker_input_mode"}
+_MODEL_KEYS = _BACKBONE_KEYS | _AUX_KEYS.keys() | {"name", "shape_fraction", "skip_prior"}
+
+
+def _table(value: Any, name: str, keys: AbstractSet[str]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TypeError(f"[{name}] must be a table")
+    if unknown := sorted(value.keys() - keys):
+        raise ValueError(f"unknown [{name}] key(s) {unknown}")
+    return dict(value)
+
+
+def _model_params(
+    name: str, backbone: dict, ranker_value: Any, prefix: str
+) -> dict[str, Any]:
+    resnet = name in {"resnet-film", "resnet_sep", "gaussian_cvae"}
+    backbone_keys = _BACKBONE_KEYS | (_AUX_KEYS.keys() if resnet else set())
+    if name == "resnet_sep":
+        backbone_keys |= {"skip_prior"}
+    if name == "gaussian_cvae":
+        backbone_keys |= {"shape_fraction"}
+    backbone = _table(backbone, f"{prefix}.backbone", backbone_keys)
+    # Accept the earlier grouped layout as well as the new backbone settings.
+    legacy_aux = _AUX_KEYS if resnet else {"aux_coef": "aux_coef"}
+    ranker_keys = (_RANKER_KEYS if resnet else {}) | legacy_aux
+    ranker = _table(ranker_value, f"{prefix}.ranker", ranker_keys.keys())
+    if duplicate := backbone.keys() & ranker.keys():
+        raise ValueError(f"[{prefix}] repeats parameters {sorted(duplicate)}")
+    return {
+        **{_AUX_KEYS.get(key, key): value for key, value in backbone.items()},
+        **{ranker_keys[key]: value for key, value in ranker.items()},
+    }
+
+
+def _model_variants(
+    entries: Any, model: str, base_params: dict[str, Any]
+) -> dict[str, ModelVariantCfg]:
+    if not isinstance(entries, list):
+        raise TypeError("[[model.variants]] must be an array of tables")
+    variants = {}
+    for entry in entries:
+        entry = _table(entry, "model.variants", {"name", "mode", "backbone", "ranker"})
+        name = entry.get("name")
+        mode = entry.get("mode")
+        if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
+            raise ValueError("model variant name must be lowercase and filename-safe")
+        if name in variants:
+            raise ValueError(f"duplicate model variant {name!r}")
+        if not isinstance(mode, str) or not mode:
+            raise ValueError(f"model variant {name!r} requires a base mode")
+        params = _model_params(
+            model,
+            entry.get("backbone", {}),
+            entry.get("ranker", {}),
+            f"model.variants ({name})",
+        )
+        build_cfg(RunCfg, base_params | params)
+        variants[name] = ModelVariantCfg(mode, params)
+    return variants
+
+
+def _model_array(entries: list) -> tuple[str, dict[str, ModelVariantCfg]]:
+    family = None
+    variants = {}
+    for entry in entries:
+        entry = _table(entry, "model", {"variant_name", "backbone", "ranker"})
+        variant_name = entry.get("variant_name")
+        if not isinstance(variant_name, str) or not _NAME_RE.fullmatch(variant_name):
+            raise ValueError("model variant_name must be lowercase and filename-safe")
+        if variant_name in variants:
+            raise ValueError(f"duplicate model variant {variant_name!r}")
+
+        prefix = f"model ({variant_name})"
+        backbone = _table(entry.get("backbone"), f"{prefix}.backbone", _MODEL_KEYS)
+        name = backbone.pop("name", None)
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"[{prefix}.backbone] requires a model name")
+        if family is not None and family != name:
+            raise ValueError(
+                "[[model]] entries in one run must use the same backbone family"
+            )
+        family = name
+
+        ranker = _table(
+            entry.get("ranker", {}),
+            f"{prefix}.ranker",
+            _RANKER_KEYS.keys() | _AUX_KEYS.keys() | {"mode"},
+        )
+        mode = ranker.pop("mode", variant_name)
+        if not isinstance(mode, str) or not mode:
+            raise ValueError(f"[{prefix}.ranker] requires a non-empty mode")
+        params = _model_params(name, backbone, ranker, prefix)
+        build_cfg(RunCfg, params)
+        variants[variant_name] = ModelVariantCfg(mode, params)
+    if family is None:
+        raise ValueError("[[model]] must declare at least one variant")
+    return family, variants
+
+
+def _read_config(path: Path) -> dict[str, Any]:
+    doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc.get("model"), (dict, list)) and "training" not in doc:
+        return doc
+    if mixed := sorted(doc.keys() & {"params", "pipeline", "pipelines"}):
+        raise ValueError(f"{path}: grouped config cannot also declare {mixed}")
+
+    training = doc.pop("training", None)
+    if not isinstance(training, dict):
+        raise TypeError(f"{path}: [training] must be a table")
+    pipeline = training.pop("pipeline", None)
+    if not isinstance(pipeline, str) or not pipeline:
+        raise ValueError(f"{path}: [training] requires a pipeline name")
+    stage_cfg = training.pop(pipeline, {})
+    if not isinstance(stage_cfg, dict):
+        raise TypeError(f"{path}: [training.{pipeline}] must be a table")
+    training = _table(training, "training", _TRAINING_KEYS)
+    model = doc.pop("model", None)
+    if isinstance(model, list):
+        name, variants = _model_array(model)
+        params = {
+            **training,
+            "model_variants": variants,
+            "explicit_model_variants": True,
+        }
+    else:
+        model = _table(model, "model", {"backbone", "ranker", "variants"})
+        backbone = _table(model.get("backbone"), "model.backbone", _MODEL_KEYS)
+        name = backbone.pop("name", None)
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"{path}: [model.backbone] requires a model name")
+        params = {
+            **training,
+            **_model_params(name, backbone, model.get("ranker", {}), "model"),
+        }
+        if "variants" in model:
+            params["model_variants"] = _model_variants(model["variants"], name, params)
+    build_cfg(RunCfg, params)
+    return {
+        **doc,
+        "model": name,
+        "pipeline": pipeline,
+        "params": params,
+        "pipelines": {pipeline: stage_cfg},
+    }
 
 
 def _check_name(kind: str, value: str) -> None:
@@ -56,7 +235,7 @@ def load_run_config(
     to ``LoadedConfig`` carrying it separately.
     """
     path = Path(path)
-    doc = tomllib.loads(path.read_text())
+    doc = _read_config(path)
     meta = {k: doc.pop(k) for k in META_KEYS if k in doc}
     missing = [k for k in ("model", "slug") if not meta.get(k)]
     if missing:
@@ -88,7 +267,7 @@ class LoadedConfig:
 def load_experiment(path: Path | str, *, validate: bool = True) -> LoadedConfig:
     """Parse meta, ``[params]``, ``[data]``, ``[pairing]`` and the pipeline table."""
     path = Path(path)
-    doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    doc = _read_config(path)
     meta = {k: doc.pop(k) for k in META_KEYS if k in doc}
     missing = [k for k in ("model", "slug") if not meta.get(k)]
     if missing:
@@ -110,7 +289,7 @@ def load_experiment(path: Path | str, *, validate: bool = True) -> LoadedConfig:
         name = get_model(str(meta["model"])).default_pipeline
         meta["pipeline"] = name
     if not isinstance(pipelines, dict):
-        raise ValueError(f"{path}: [pipelines] must be a table, got {pipelines!r}")
+        raise TypeError(f"{path}: [pipelines] must be a table, got {pipelines!r}")
     unknown = sorted(set(pipelines) - {name})
     if unknown:
         raise ValueError(
@@ -118,10 +297,23 @@ def load_experiment(path: Path | str, *, validate: bool = True) -> LoadedConfig:
         )
     block = pipelines.get(name, {})
     if not isinstance(block, dict):
-        raise ValueError(f"{path}: [pipelines.{name}] must be a table")
+        raise TypeError(f"{path}: [pipelines.{name}] must be a table")
     from perf_pred.training.pipelines import get_pipeline
 
-    pipeline = get_pipeline(name).parse(block)
+    if name == "cross_machine":
+        from perf_pred.training.pipelines import cross_machine
+
+        pipeline = cross_machine.parse(block, pairing)
+        pairing = replace(pairing, pairs=pipeline.pairs)
+        unknown_machines = {
+            machine for pair in pairing.pairs for machine in (pair.src, pair.dst)
+        } - set(data.machines)
+        if unknown_machines:
+            raise ValueError(
+                f"{path}: cross_machine pairs use machines absent from [data]: {sorted(unknown_machines)}"
+            )
+    else:
+        pipeline = get_pipeline(name).parse(block)
     return LoadedConfig(
         meta=meta,
         params=params,

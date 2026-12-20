@@ -12,6 +12,9 @@ wheels/
 # data dir (repo-root only; src/perf_pred/data is a package)
 /data/
 
+# Remote task logs and artifacts (repo root only)
+/artifact_cicd/
+
 # experiments
 experiments/
 # symlink to nas on server

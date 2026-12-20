@@ -1,12 +1,11 @@
 # Single loop on the two magi machines: one benchmark train/val/test split
 # with early stopping, plus the identity and affine baselines.
 # Run: .venv/bin/python -m perf_pred.training.train --config configs/cnn-film/single_loop.toml
-model = "cnn-film"
-pipeline = "single_loop"
 slug = "single-loop"
 description = "one benchmark split for the FiLM-CNN translator plus probe ranker"
 
-[params]
+[training]
+pipeline = "single_loop"
 device = "cuda"
 num_workers = 0
 threads = 1
@@ -17,7 +16,21 @@ lam = 0.1
 seed = 42
 modes = ["scratch", "uniform", "ranker"]
 warmup_epochs = 2
-aux_coef = 0.1
+
+[[model]]
+variant_name = "scratch"
+backbone = { name = "cnn-film" }
+ranker = { mode = "scratch", aux_coef = 0.1 }
+
+[[model]]
+variant_name = "uniform"
+backbone = { name = "cnn-film" }
+ranker = { mode = "uniform", aux_coef = 0.1 }
+
+[[model]]
+variant_name = "ranker"
+backbone = { name = "cnn-film" }
+ranker = { mode = "ranker", aux_coef = 0.1 }
 
 [data]
 machines = ["magi_tp", "magi_desktop"]
@@ -39,7 +52,7 @@ pairs = [
     { src = "magi_desktop", dst = "magi_tp" },
 ]
 
-[pipelines.single_loop]
+[training.single_loop]
 epochs = 150
 patience = 40
 val_frac = 0.15

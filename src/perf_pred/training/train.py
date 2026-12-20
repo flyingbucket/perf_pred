@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from perf_pred.config import RunCfg, build_cfg, load_experiment
+from perf_pred.evaluation.summary import OVERVIEW_FILENAME, SUMMARY_FILENAME
 from perf_pred.training.run import run
 
 
@@ -33,6 +34,8 @@ def main(argv: list[str] | None = None) -> None:
 
     loaded = load_experiment(args.config)
     cfg = build_cfg(RunCfg, loaded.params)
+    if cfg.explicit_model_variants and args.model not in (None, loaded.meta["model"]):
+        ap.error("--model cannot change the backbone family declared in [[model]]")
     cfg.model, cfg.slug = str(loaded.meta["model"]), str(loaded.meta["slug"])
     cfg.pipeline, cfg.config_file = str(loaded.meta["pipeline"]), args.config
     for name in ("model", "pipeline", "slug", "stamp", "run_root", "device"):
@@ -47,7 +50,22 @@ def main(argv: list[str] | None = None) -> None:
         _override_epochs(loaded, args.epochs)
     run_dir = run(cfg, loaded)
     print(
-        json.dumps({"run_dir": str(run_dir), "metrics": str(run_dir / "metrics.csv")})
+        json.dumps(
+            {
+                "run_dir": str(run_dir),
+                "comparisons": str(run_dir / "evaluation/comparisons.csv"),
+                "training_figures": str(run_dir / "training/figures"),
+                "evaluation_figures": str(run_dir / "evaluation/figures"),
+                "metrics": sorted(
+                    map(str, (run_dir / "evaluation/metrics").glob("metrics.*.csv"))
+                ),
+                "history": sorted(
+                    map(str, (run_dir / "training/history").glob("history.*.csv"))
+                ),
+                "metrics_summary": str(run_dir / "evaluation" / SUMMARY_FILENAME),
+                "metrics_overview": str(run_dir / "evaluation" / OVERVIEW_FILENAME),
+            }
+        )
     )
 
 

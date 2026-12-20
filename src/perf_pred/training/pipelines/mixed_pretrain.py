@@ -33,7 +33,7 @@ def _is_target(pair, cfg: Cfg) -> bool:
 
 def run(ctx) -> None:
     cfg: Cfg = ctx.pipeline_cfg
-    env = ctx.env()
+    baseline_env = ctx.env()
     pairs = ctx.data.pairs
     target = [p for p in pairs if _is_target(p, cfg)]
     if not target:
@@ -49,6 +49,7 @@ def run(ctx) -> None:
         test_target = [p for p in target if p.bench_name in test_names]
         pretrain = [p for p in others if p.bench_name not in test_names]
         for variant in variants:
+            env = ctx.env(variant)
             for arm in ("pretrain", "no_pretrain"):
                 model, aux = ctx.build(variant)
                 if arm == "pretrain" and pretrain:
@@ -99,7 +100,7 @@ def run(ctx) -> None:
         for name in ctx.spec.baselines:
             ctx.reporter.metrics(
                 runner.baseline(
-                    env,
+                    baseline_env,
                     name,
                     fit_target,
                     test_target,

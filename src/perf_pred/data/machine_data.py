@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+
+import numpy as np
 
 from perf_pred.data.channels import validate
 from perf_pred.data.decoder import ShortSeries, decode
@@ -53,6 +55,8 @@ def load_machine(
     cache_dir: Path,
     max_missing_frac: float = 0.1,
     machines_root: Path = MACHINES_ROOT,
+    probe_names: Sequence[str] | None = None,
+    schemes: Sequence[str] | None = None,
 ) -> MachineData | None:
     """Load one machine, or ``None`` when no file exists or the drop limit hits.
 
@@ -69,7 +73,16 @@ def load_machine(
     probe_T = int(bins["probe"])
 
     host = host_of(machine)
-    files = [file for file in scan(root) if file.machine == machine]
+    files = [
+        file
+        for file in scan(root)
+        if file.machine == machine and (schemes is None or file.scheme in schemes)
+    ]
+    if probe_names is not None:
+        selected = set(probe_names)
+        files = [
+            file for file in files if file.kind != "probe" or file.bench in selected
+        ]
     if not files:
         return None
     seen_hosts = {file.host for file in files}
@@ -163,6 +176,20 @@ def _summary(dropped: list[tuple[ParsedFile, str]], total: int) -> str:
     return f"{len(dropped)}/{total} series dropped ({reasons})"
 
 
+def _scale_tree(tree: SeriesTree, scale: float) -> SeriesTree:
+    with np.errstate(over="raise"):
+        return {
+            name: {
+                freq: {
+                    phase: replace(series, rates=series.rates * scale)
+                    for phase, series in phases.items()
+                }
+                for freq, phases in frequencies.items()
+            }
+            for name, frequencies in tree.items()
+        }
+
+
 def load_data(cfg) -> list[MachineData]:
     """Load every machine named by ``cfg`` in order; warn and skip drops.
 
@@ -170,6 +197,7 @@ def load_data(cfg) -> list[MachineData]:
     touch torch, and does not import anything from ``perf_pred.training``.
     """
     loaded: list[MachineData] = []
+    scale = getattr(cfg, "rate_scale", 1.0)
     for machine in cfg.machines:
         machine_data = load_machine(
             cfg.perfcount_root,
@@ -179,6 +207,8 @@ def load_data(cfg) -> list[MachineData]:
             cache_dir=cfg.cache_dir,
             max_missing_frac=cfg.max_missing_frac,
             machines_root=cfg.machines_root,
+            probe_names=getattr(cfg, "probe_names", None),
+            schemes=getattr(cfg, "schemes", None),
         )
         if machine_data is None:
             warnings.warn(
@@ -187,5 +217,13 @@ def load_data(cfg) -> list[MachineData]:
                 stacklevel=2,
             )
         else:
+            if scale != 1.0:
+                machine_data = replace(
+                    machine_data,
+                    data=_scale_tree(machine_data.data, scale),
+                    probe_library=ProbeLibrary(
+                        _scale_tree(machine_data.probe_library.series, scale)
+                    ),
+                )
             loaded.append(machine_data)
     return loaded

@@ -1,0 +1,92 @@
+slug = "x86-magi-tp-test"
+description = "Pretrain on PerfCount x86, finetune toward magi_desktop, and test toward magi_tp."
+
+[training]
+pipeline = "cross_machine"
+device = "cuda"
+num_workers = 0
+threads = 1
+batch_size = 1
+lr = 3e-4
+weight_decay = 1e-2
+lam = 0.1
+seed = 42
+modes = [
+  "scratch",
+  "uniform",
+  "ranker-raw",
+  "ranker-concat",
+  "ranker-concat-cosine",
+]
+warmup_epochs = 2
+
+[[model]]
+variant_name = "scratch"
+backbone = { name = "resnet-film", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "scratch", input_mode = "raw" }
+
+[[model]]
+variant_name = "uniform"
+backbone = { name = "resnet-film", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "uniform", input_mode = "raw" }
+
+[[model]]
+variant_name = "ranker-raw"
+backbone = { name = "resnet-film", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "ranker", input_mode = "raw" }
+
+[[model]]
+variant_name = "ranker-concat"
+backbone = { name = "resnet-film", aux_loss = false, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "ranker", input_mode = "concat" }
+
+[[model]]
+variant_name = "ranker-concat-cosine"
+backbone = { name = "resnet-film", aux_loss = true, aux_coef = 0.1, cosine_margin = 0.2 }
+ranker = { mode = "ranker", input_mode = "concat" }
+
+[data]
+machines = [
+  "x86_desktop_heterogeneous_cpu0",
+  "x86_server",
+  "magi_tp",
+  "magi_desktop",
+]
+channels = [
+  "branches",
+  "branch_misses",
+  "l1_dcache_loads",
+  "l1_dcache_load_misses",
+  "dtlb_load_misses",
+]
+max_missing_frac = 0.1
+# Optional exact probe names. Omit to load all available probes.
+# probe_names = ["chase_dram", "tt_chained"]
+
+[data.bins]
+spec = 1024
+hybrid = 1024
+probe = 64
+
+[pairing]
+mode = "directed"
+phase_match = "all"
+length_tol = 0.1
+
+[training.cross_machine]
+epochs = 60
+finetune_epochs = 20
+pretrain_pairs = [
+  { src = "x86_desktop_heterogeneous_cpu0", dst = "x86_server" },
+  { src = "x86_server", dst = "x86_desktop_heterogeneous_cpu0" },
+]
+finetune_pairs = [
+  { src = "x86_desktop_heterogeneous_cpu0", dst = "magi_desktop" },
+  { src = "x86_server", dst = "magi_desktop" },
+  { src = "magi_tp", dst = "magi_desktop" },
+]
+test_pairs = [
+  { src = "x86_desktop_heterogeneous_cpu0", dst = "magi_tp" },
+  { src = "x86_server", dst = "magi_tp" },
+  { src = "magi_desktop", dst = "magi_tp" },
+]

@@ -8,6 +8,7 @@ reads attributes off the object it is given.
 
 from __future__ import annotations
 
+import math
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from perf_pred.data.channels import order
+from perf_pred.data.index import KINDS
 from perf_pred.data.machines import MACHINES
 
 DEFAULT_CHANNELS: tuple[str, ...] = (
@@ -34,6 +36,9 @@ DATA_KEYS = (
     "machines",
     "bins",
     "max_missing_frac",
+    "probe_names",
+    "rate_scale",
+    "schemes",
 )
 
 
@@ -47,7 +52,7 @@ def _path(name: str, value: Any) -> Path:
 
 def _bins(value: Any) -> dict[str, int]:
     if not isinstance(value, Mapping):
-        raise ValueError(f"bins must be a table, got {value!r}")
+        raise TypeError(f"bins must be a table, got {value!r}")
     missing = [kind for kind in DEFAULT_BINS if kind not in value]
     unknown = sorted(set(value) - set(DEFAULT_BINS))
     if missing or unknown:
@@ -72,7 +77,7 @@ def _bins(value: Any) -> dict[str, int]:
 
 def _machines(value: Any) -> tuple[str, ...]:
     if isinstance(value, str) or not isinstance(value, Sequence):
-        raise ValueError(f"machines must be a list of ids, got {value!r}")
+        raise TypeError(f"machines must be a list of ids, got {value!r}")
     ordered = tuple(dict.fromkeys(str(machine) for machine in value))
     unknown = [machine for machine in ordered if machine not in MACHINES]
     if unknown:
@@ -103,8 +108,21 @@ class DataCfg:
     machines: tuple[str, ...] = ()
     bins: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_BINS))
     max_missing_frac: float = 0.1
+    probe_names: tuple[str, ...] | None = None
+    rate_scale: float = 1.0
+    schemes: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
+        if self.schemes is not None:
+            if (
+                not isinstance(self.schemes, (list, tuple))
+                or not self.schemes
+                or any(name not in KINDS for name in self.schemes)
+            ):
+                raise ValueError(
+                    f"schemes must be a non-empty list drawn from {sorted(KINDS)}"
+                )
+            object.__setattr__(self, "schemes", tuple(dict.fromkeys(self.schemes)))
         object.__setattr__(
             self, "perfcount_root", _path("perfcount_root", self.perfcount_root)
         )
@@ -116,6 +134,22 @@ class DataCfg:
         object.__setattr__(self, "machines", _machines(self.machines))
         object.__setattr__(self, "bins", _bins(self.bins))
         object.__setattr__(self, "max_missing_frac", _frac(self.max_missing_frac))
+        scale = self.rate_scale
+        if (
+            isinstance(scale, bool)
+            or not isinstance(scale, (int, float))
+            or not math.isfinite(scale)
+            or scale <= 0
+        ):
+            raise ValueError("rate_scale must be a finite positive number")
+        object.__setattr__(self, "rate_scale", float(scale))
+        if self.probe_names is not None:
+            names = self.probe_names
+            if not isinstance(names, (list, tuple)) or any(
+                not isinstance(name, str) or not name.strip() for name in names
+            ):
+                raise ValueError("probe_names must be a list of non-empty names")
+            object.__setattr__(self, "probe_names", tuple(dict.fromkeys(names)))
 
 
 def parse_data_cfg(mapping: Mapping[str, Any] | None) -> DataCfg:

@@ -44,7 +44,9 @@ def test_freq_ghz_parses_the_modulation_value():
 
 
 def test_all_phases_cross_product_is_ordered():
-    got = phase_combinations(_phases(p1=100, p0=100), _phases(p0=100, p1=100), "all", 0.1)
+    got = phase_combinations(
+        _phases(p1=100, p0=100), _phases(p0=100, p1=100), "all", 0.1
+    )
     assert got == [(0, 0), (0, 1), (1, 0), (1, 1)]
 
 
@@ -67,6 +69,12 @@ def test_length_skips_unknown_instruction_totals():
 def test_unknown_phase_mode_names_the_field():
     with pytest.raises(ValueError, match="phase_match"):
         phase_combinations(_phases(p0=1), _phases(p0=1), "closest", 0.1)
+
+
+def test_same_phase_preserves_only_shared_workloads():
+    assert phase_combinations(
+        {-2: None, 0: None, 1: None}, {-2: None, 1: None}, "same", 0
+    ) == [(-2, -2), (1, 1)]
 
 
 # --- directed rule ----------------------------------------------------------
@@ -108,12 +116,8 @@ def test_directed_pairs_all_phase_combinations():
 
 
 def test_directed_pairs_frequency_cartesian_product():
-    src = _machine(
-        "src", {"b": _data(**{"4.2GHz": {0: 10}, "4.8GHz": {0: 10}})}
-    )
-    dst = _machine(
-        "dst", {"b": _data(**{"3.5GHz": {0: 10}, "4.0GHz": {0: 10}})}
-    )
+    src = _machine("src", {"b": _data(**{"4.2GHz": {0: 10}, "4.8GHz": {0: 10}})})
+    dst = _machine("dst", {"b": _data(**{"3.5GHz": {0: 10}, "4.0GHz": {0: 10}})})
     got = pair_machines(src, dst, _pair())
     assert [(p.src_freq_float, p.dst_freq_float) for p in got] == [
         (4.2, 3.5),
@@ -175,9 +179,7 @@ def test_directed_walks_every_configured_pair_in_order():
 
 def test_directed_warns_once_per_missing_machine_pair():
     src = _machine("src", {"b": _data(**{"4.2GHz": {0: 10}})})
-    cfg = PairingCfg(
-        pairs=(MachinePair("src", "absent"), MachinePair("src", "src"))
-    )
+    cfg = PairingCfg(pairs=(MachinePair("src", "absent"), MachinePair("src", "src")))
     with pytest.warns(RuntimeWarning, match="absent"):
         got = directed_pairs(PairingContext({"src": src}, cfg))
     assert len(got) == 1

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from perf_pred.models.ranker import ProbeTokenEncoder, Ranker, RankerEncoder
+from perf_pred.models.cnn import ProbeTokenEncoder, Ranker, RankerEncoder
 
 C = 6
 

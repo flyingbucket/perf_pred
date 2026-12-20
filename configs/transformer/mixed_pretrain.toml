@@ -2,12 +2,11 @@
 # fixed magi_tp -> magi_desktop target pair.  The no-pretrain arm runs in the
 # same execution, so the delta is directly readable.
 # Run: .venv/bin/python -m perf_pred.training.train --config configs/transformer/mixed_pretrain.toml
-model = "transformer"
-pipeline = "mixed_pretrain"
 slug = "mixed-pretrain"
 description = "PerfCount pretraining plus cross-program magi folds"
 
-[params]
+[training]
+pipeline = "mixed_pretrain"
 device = "cuda"
 num_workers = 0
 threads = 1
@@ -18,15 +17,21 @@ lam = 0.1
 seed = 42
 modes = ["scratch", "uniform", "attn"]
 warmup_epochs = 2
-tokens = 256
-patch = 4
-d_model = 48
-n_heads = 4
-n_layers = 1
-dropout = 0.05
-window = 0
-stem_channels = 32
-probe_hidden = 24
+
+[[model]]
+variant_name = "scratch"
+backbone = { name = "transformer", tokens = 256, patch = 4, d_model = 48, n_heads = 4, n_layers = 1, dropout = 0.05, window = 0, stem_channels = 32, probe_hidden = 24 }
+ranker = { mode = "scratch" }
+
+[[model]]
+variant_name = "uniform"
+backbone = { name = "transformer", tokens = 256, patch = 4, d_model = 48, n_heads = 4, n_layers = 1, dropout = 0.05, window = 0, stem_channels = 32, probe_hidden = 24 }
+ranker = { mode = "uniform" }
+
+[[model]]
+variant_name = "attn"
+backbone = { name = "transformer", tokens = 256, patch = 4, d_model = 48, n_heads = 4, n_layers = 1, dropout = 0.05, window = 0, stem_channels = 32, probe_hidden = 24 }
+ranker = { mode = "attn" }
 
 [data]
 machines = ["x86_server", "x86_desktop_heterogeneous_cpu0", "magi_tp", "magi_desktop"]
@@ -49,7 +54,7 @@ pairs = [
     { src = "magi_tp", dst = "magi_desktop" },
 ]
 
-[pipelines.mixed_pretrain]
+[training.mixed_pretrain]
 target_src = "magi_tp"
 target_dst = "magi_desktop"
 folds = 4

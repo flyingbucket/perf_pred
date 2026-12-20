@@ -13,8 +13,7 @@ ROOT = PERFCOUNT_ROOT
 def test_magi_spec_phase_maps_train_test_ref():
     f = parse_path(
         ROOT,
-        ROOT
-        / "magi_tp/spec_2017/spec_2017_4.2GHz/"
+        ROOT / "magi_tp/spec_2017/spec_2017_4.2GHz/"
         "aligned_spec_500.perlbench_r_4.2GHz_phase1.csv",
     )
     assert (f.kind, f.bench, f.freq, f.phase) == (
@@ -25,6 +24,26 @@ def test_magi_spec_phase_maps_train_test_ref():
     )
 
 
+@pytest.mark.parametrize(
+    ("suffix", "phase"), [("train", -2), ("test", -1), ("ref0", 0), ("ref4", 4)]
+)
+def test_spec_inputs_use_the_shared_pairing_key(tmp_path, suffix, phase):
+    path = (
+        tmp_path
+        / "magi_tp/spec_2017/spec_2017_4.2GHz"
+        / f"aligned_spec_502.gcc_r_4.2GHz_{suffix}.csv"
+    )
+    path.parent.mkdir(parents=True)
+    path.touch()
+    (file,) = scan(tmp_path)
+    assert (file.machine, file.bench, file.freq, file.phase) == (
+        "magi_tp",
+        "502.gcc_r",
+        "4.2GHz",
+        phase,
+    )
+
+
 def test_magi_hybrid_and_probe_are_phase_zero():
     h = parse_path(
         ROOT,
@@ -32,8 +51,7 @@ def test_magi_hybrid_and_probe_are_phase_zero():
     )
     p = parse_path(
         ROOT,
-        ROOT
-        / "magi_tp/probe/probe_4.2GHz/aligned_probe_tt_chained_4.2GHz_phase0.csv",
+        ROOT / "magi_tp/probe/probe_4.2GHz/aligned_probe_tt_chained_4.2GHz_phase0.csv",
     )
     assert (h.kind, h.bench, h.phase) == ("hybrid", "cfg007", 0)
     assert (p.kind, p.bench, p.phase) == ("probe", "tt_chained", 0)
@@ -42,8 +60,7 @@ def test_magi_hybrid_and_probe_are_phase_zero():
 def test_perfcount_cpu_becomes_machine_suffix():
     f = parse_path(
         ROOT,
-        ROOT
-        / "x86_desktop_heterogeneous/spec_2017/spec_2017_1ghz/"
+        ROOT / "x86_desktop_heterogeneous/spec_2017/spec_2017_1ghz/"
         "aligned_spec_500.perlbench_r_4.0GHz_cpu16_phase0.csv",
     )
     assert (f.host, f.cpu, f.machine) == (
@@ -69,14 +86,12 @@ def test_multi_cpu_host_keeps_the_suffix():
 def test_dacapo_schemes_get_distinct_phases():
     c1 = parse_path(
         ROOT,
-        ROOT
-        / "arm_desktop/dacapo_c1/dacapo_c1_1ghz/"
+        ROOT / "arm_desktop/dacapo_c1/dacapo_c1_1ghz/"
         "aligned_dacapo_avrora_1.0GHz_cpu0_phase0.csv",
     )
     c2 = parse_path(
         ROOT,
-        ROOT
-        / "arm_desktop/dacapo_c2/dacapo_c2_1ghz/"
+        ROOT / "arm_desktop/dacapo_c2/dacapo_c2_1ghz/"
         "aligned_dacapo_avrora_1.0GHz_cpu0_phase0.csv",
     )
     assert (c1.bench, c2.phase) == (c2.bench, c1.phase + 1)
@@ -100,8 +115,7 @@ def test_unknown_freq_label_is_rejected():
     with pytest.raises(ValueError, match="freq"):
         parse_path(
             ROOT,
-            ROOT
-            / "magi_tp/spec_2017/spec_2017_unknownGHz/"
+            ROOT / "magi_tp/spec_2017/spec_2017_unknownGHz/"
             "aligned_spec_500.perlbench_r_unknownGHz_phase0.csv",
         )
 
@@ -121,8 +135,7 @@ def test_scan_is_sorted_and_keys_unique():
 
 def _tree_with_two_copies(tmp_path):
     source = (
-        ROOT
-        / "arm_desktop/spec_2017/spec_2017_1ghz/"
+        ROOT / "arm_desktop/spec_2017/spec_2017_1ghz/"
         "aligned_spec_500.perlbench_r_1.0GHz_cpu0_phase0.csv"
     )
     for copy in ("first", "second"):
