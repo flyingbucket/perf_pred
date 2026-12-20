@@ -134,6 +134,11 @@ class RunContext:
             history=self.reporter.history,
             checkpoint_dir=self.run_dir / "checkpoints",
             target_probe_library=self.spec.target_probe_library,
+            channel_scales=tuple(
+                self.data_cfg.channel_scales[c] for c in self.data_cfg.channels
+            )
+            if self.data_cfg.channel_scales
+            else (),
         )
 
     def variants(self) -> list[Variant]:

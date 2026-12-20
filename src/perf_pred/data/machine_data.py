@@ -176,7 +176,7 @@ def _summary(dropped: list[tuple[ParsedFile, str]], total: int) -> str:
     return f"{len(dropped)}/{total} series dropped ({reasons})"
 
 
-def _scale_tree(tree: SeriesTree, scale: float) -> SeriesTree:
+def _scale_tree(tree: SeriesTree, scale: float | np.ndarray) -> SeriesTree:
     with np.errstate(over="raise"):
         return {
             name: {
@@ -198,6 +198,11 @@ def load_data(cfg) -> list[MachineData]:
     """
     loaded: list[MachineData] = []
     scale = getattr(cfg, "rate_scale", 1.0)
+    factors = getattr(cfg, "channel_scales", {})
+    if factors:
+        scale = np.asarray([factors[c] for c in cfg.channels], dtype=np.float32)[
+            :, None
+        ]
     for machine in cfg.machines:
         machine_data = load_machine(
             cfg.perfcount_root,
@@ -217,7 +222,7 @@ def load_data(cfg) -> list[MachineData]:
                 stacklevel=2,
             )
         else:
-            if scale != 1.0:
+            if factors or scale != 1.0:
                 machine_data = replace(
                     machine_data,
                     data=_scale_tree(machine_data.data, scale),

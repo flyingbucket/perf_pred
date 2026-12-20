@@ -119,3 +119,17 @@ def test_metric_minima_share_snapshots_and_retire_superseded_epochs(tmp_path):
     archive.update(4, {"a": 0, "b": 0}, model, None)
     assert archive.path("a") == archive.path("b")
     assert list(tmp_path.glob("*.pt")) == [archive.path("a")]
+
+
+def test_channel_amplification_decodes_in_linear_units():
+    factors = torch.tensor([[1.0], [1e5]])
+    rates = torch.tensor([[0.0, 0.4, 0.01], [1e-12, 2e-6, 0.0]])
+    decoded = runner.physical_log_rates((rates * factors).log1p(), factors)
+    torch.testing.assert_close(decoded.expm1(), rates, atol=1e-18, rtol=2e-6)
+    z = torch.tensor([[-100.0, 100.0], [-100.0, 100.0]])
+    decoded = runner.physical_log_rates(z, factors)
+    assert decoded.isfinite().all()
+    torch.testing.assert_close(decoded[0], z[0])
+    torch.testing.assert_close(
+        decoded[1].double(), (z[1].double().expm1() / 1e5).log1p(), check_dtype=False
+    )
