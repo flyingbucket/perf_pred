@@ -125,6 +125,7 @@ class RunContext:
         )
 
     def env(self, variant: Variant | None = None) -> Env:
+        scales = getattr(self.data_cfg, "channel_scales", {})
         return Env(
             cfg=self._variant_cfg(variant) if variant is not None else self.cfg,
             machines=self.data.machines,
@@ -134,10 +135,8 @@ class RunContext:
             history=self.reporter.history,
             checkpoint_dir=self.run_dir / "checkpoints",
             target_probe_library=self.spec.target_probe_library,
-            channel_scales=tuple(
-                self.data_cfg.channel_scales[c] for c in self.data_cfg.channels
-            )
-            if self.data_cfg.channel_scales
+            channel_scales=tuple(scales[c] for c in self.data_cfg.channels)
+            if scales
             else (),
         )
 
