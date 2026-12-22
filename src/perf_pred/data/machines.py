@@ -14,7 +14,7 @@ from pathlib import Path
 import polars as pl
 
 ARCHES = ("x86", "arm")
-FAMILIES = ("perfcount", "magi")
+FAMILIES = ("perfcount", "magi", "perf_data")
 MACHINES_PATH = Path(__file__).with_name("machines.csv")
 _COLUMNS = ("machine", "host", "cpu", "arch", "family")
 

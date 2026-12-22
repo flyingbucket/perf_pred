@@ -119,3 +119,56 @@ def test_metric_minima_share_snapshots_and_retire_superseded_epochs(tmp_path):
     archive.update(4, {"a": 0, "b": 0}, model, None)
     assert archive.path("a") == archive.path("b")
     assert list(tmp_path.glob("*.pt")) == [archive.path("a")]
+
+
+def test_channel_amplification_decodes_in_linear_units():
+    factors = torch.tensor([[1.0], [1e5]])
+    rates = torch.tensor([[0.0, 0.4, 0.01], [1e-12, 2e-6, 0.0]])
+    decoded = runner.physical_log_rates((rates * factors).log1p(), factors)
+    torch.testing.assert_close(decoded.expm1(), rates, atol=1e-18, rtol=2e-6)
+    z = torch.tensor([[-100.0, 100.0], [-100.0, 100.0]])
+    decoded = runner.physical_log_rates(z, factors)
+    assert decoded.isfinite().all()
+    torch.testing.assert_close(decoded[0], z[0])
+    torch.testing.assert_close(
+        decoded[1].double(), (z[1].double().expm1() / 1e5).log1p(), check_dtype=False
+    )
+
+
+def test_scaled_ranker_backpropagates_amplified_loss_and_monitors_physical_loss():
+    device = torch.device("cpu")
+    factor = 100_000.0
+    target = torch.tensor([[[2e-7, 3e-7, 5e-7]]])
+    batch = SimpleNamespace(gr=target * factor, pairs=[None])
+    batch.to = lambda device: batch
+    logged = torch.nn.Parameter((target * factor * 2).log1p())
+    model = torch.nn.ParameterList([logged])
+    spec = SimpleNamespace(
+        name="resnet-film",
+        batch_objective=None,
+        prediction_loss=None,
+        training_forward=None,
+        forward=lambda model, *args: (model[0], None),
+        aux_loss=lambda *args: None,
+    )
+    env = SimpleNamespace(
+        cfg=SimpleNamespace(lam=0.1), device=device, channel_scales=(factor,)
+    )
+    variant = SimpleNamespace(probes="ranker")
+    expected = runner.demo_loss(logged, target * factor, env.cfg.lam)[0]
+    (expected_gradient,) = torch.autograd.grad(expected, logged)
+    runner._epoch(
+        env,
+        spec,
+        model,
+        None,
+        variant,
+        [batch],
+        torch.optim.SGD(model.parameters(), lr=0),
+    )
+    torch.testing.assert_close(logged.grad, expected_gradient)
+    physical = runner.physical_log_rates(logged.detach(), torch.tensor([[factor]]))
+    expected_monitor = runner.demo_loss(physical, target, env.cfg.lam)[0].item()
+    monitor = runner._epoch_scores(env, spec, model, None, variant, [batch])
+    assert monitor["loss"] == pytest.approx(expected_monitor, abs=1e-12)
+    assert expected.item() > expected_monitor + 1e-6

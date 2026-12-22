@@ -61,6 +61,18 @@ class Env:
     history: Callable[[dict], None]
     checkpoint_dir: Path
     target_probe_library: bool = False
+    channel_scales: tuple[float, ...] = ()
+
+
+def physical_log_rates(logged: Tensor, factors: Tensor) -> Tensor:
+    """Undo linear-rate amplification on signed log1p outputs, before clipping."""
+    # In double precision expm1 is accurate near zero. Above 40 the second
+    # expression avoids overflow and is algebraically identical.
+    z = logged.double()
+    scales = factors.double()
+    low = (z.clamp(max=40).expm1() / scales).log1p()
+    high = z - scales.log() + ((scales - 1) * (-z.clamp_min(40)).exp()).log1p()
+    return torch.where(scales == 1, z, torch.where(z > 40, high, low)).to(logged.dtype)
 
 
 def _dataset(env: Env, pairs: list[Pair]) -> PairDataset:
@@ -149,8 +161,18 @@ def _epoch_scores(
         loss, pred = _objective(env, spec, model, aux, variant, batch)
         if pred is None:  # Latent objectives expose their point prediction separately.
             pred, _ = spec.forward(model, aux, batch, variant.probes)
+        target = batch.gr
+        if env.channel_scales:
+            factors = pred.new_tensor(env.channel_scales)[:, None]
+            physical = physical_log_rates(pred, factors)
+            if spec.name == "resnet-film":
+                # Preserve any probe-token penalty while comparing checkpoints
+                # on the original prediction objective in physical units.
+                extra = loss - demo_loss(pred, target, env.cfg.lam)[0]
+                loss = demo_loss(physical, target / factors, env.cfg.lam)[0] + extra
+            pred, target = physical, target / factors
         for name, parts in batch_metric_totals(
-            pred, batch.gr, all_metrics=all_metrics
+            pred, target, all_metrics=all_metrics
         ).items():
             if name in totals:
                 totals[name].add_(parts)
@@ -344,8 +366,12 @@ def evaluate(
         for batch in loader(_dataset(env, pairs), env.cfg.batch_size):
             batch = batch.to(env.device)
             pred, _ = spec.forward(model, aux, batch, variant.probes)
+            targets = batch.gr
+            if env.channel_scales:
+                factors = pred.new_tensor(env.channel_scales)[:, None]
+                pred, targets = physical_log_rates(pred, factors), targets / factors
             for pair, logged, target in zip(
-                batch.pairs, pred.float().cpu(), batch.gr.float().cpu(), strict=True
+                batch.pairs, pred.float().cpu(), targets.float().cpu(), strict=True
             ):
                 rows += _report_rows(
                     env,
@@ -381,12 +407,16 @@ def baseline(
     rows: list[dict] = []
     for pair in pairs:
         pred = predict(pair)
+        rates, target = torch.as_tensor(pred.rates), torch.as_tensor(pair.dst_rate)
+        if env.channel_scales:
+            factors = rates.new_tensor(env.channel_scales)[:, None]
+            rates, target = rates / factors, target / factors
         rows += _report_rows(
             env,
             pair,
             rows_from_rates(
-                torch.as_tensor(pred.rates),
-                torch.as_tensor(pair.dst_rate),
+                rates,
+                target,
                 env.channels,
             ),
             name,

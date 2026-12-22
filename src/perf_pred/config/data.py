@@ -38,6 +38,7 @@ DATA_KEYS = (
     "max_missing_frac",
     "probe_names",
     "rate_scale",
+    "channel_scales",
     "schemes",
 )
 
@@ -111,6 +112,7 @@ class DataCfg:
     probe_names: tuple[str, ...] | None = None
     rate_scale: float = 1.0
     schemes: tuple[str, ...] | None = None
+    channel_scales: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.schemes is not None:
@@ -143,6 +145,24 @@ class DataCfg:
         ):
             raise ValueError("rate_scale must be a finite positive number")
         object.__setattr__(self, "rate_scale", float(scale))
+        if not isinstance(self.channel_scales, Mapping):
+            raise TypeError("channel_scales must be a table")
+        if self.channel_scales:
+            if set(self.channel_scales) != set(self.channels):
+                raise ValueError(
+                    "channel_scales must specify each selected channel by name"
+                )
+            if self.rate_scale != 1:
+                raise ValueError("choose channel_scales or a global rate_scale")
+            for name, factor in self.channel_scales.items():
+                if (
+                    type(factor) not in (int, float)
+                    or not math.isfinite(factor)
+                    or factor < 1
+                ):
+                    raise ValueError(
+                        f"channel_scales[{name!r}] must be finite and >= 1"
+                    )
         if self.probe_names is not None:
             names = self.probe_names
             if not isinstance(names, (list, tuple)) or any(

@@ -94,13 +94,12 @@ def draw_metrics():
         label(left, y + 0.23, name, 14, family="DejaVu Sans Mono")
         label(left, y + 0.55, meaning, 12, muted)
         label(formula_x, y + 0.39, f"${formula}$", 18)
-    label(left, 7.09, "KL 在归一化前给每个时间点加同一平滑量", 13, muted)
+    label(left, 7.00, "KL 先归一化，再混入固定比例的均匀分布", 13, muted)
+    label(left, 7.34, "全零曲线使用均匀分布；预测同理。", 12, muted)
     label(
         formula_x,
         7.09,
-        r"$p_{ct}=\frac{Y_{ct}+\varepsilon}{S_c+T\varepsilon},\quad"
-        r"q_{ct}=\frac{\hat{Y}_{ct}+\varepsilon}{\hat{S}_c+T\varepsilon},\quad"
-        r"\varepsilon=10^{-6}$",
+        r"$p_{ct}=(1-\alpha)Y_{ct}/S_c+\alpha/T,\quad \alpha=10^{-6}$",
         15,
     )
 
