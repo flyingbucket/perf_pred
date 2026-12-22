@@ -8,3 +8,4 @@ arm_edge_heterogeneous_cpu1,arm_edge_heterogeneous,1,arm,perfcount
 arm_edge_heterogeneous_cpu4,arm_edge_heterogeneous,4,arm,perfcount
 magi_tp,magi_tp,,x86,magi
 magi_desktop,magi_desktop,,x86,magi
+wankui_desktop,wankui_desktop,,x86,perf_data

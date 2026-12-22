@@ -34,7 +34,8 @@ def _write_map(tmp_path: Path, text: str) -> Path:
 
 
 def test_metadata_has_all_machines_and_a_large_union():
-    assert len(MACHINES) == 7
+    assert len(MACHINES) == 8
+    assert raw_name("wankui_desktop", "cycles") == "cpu_cycles"
     assert set(PRIMARY) <= set(UNIFIED_EVENTS)
     assert len(UNIFIED_EVENTS) > 100
 

@@ -22,6 +22,7 @@ X86 = (
     "x86_desktop_heterogeneous_cpu16",
     "magi_tp",
     "magi_desktop",
+    "wankui_desktop",
 )
 ARM = (
     "arm_server",
@@ -47,7 +48,7 @@ def _write(tmp_path: Path, text: str) -> Path:
 
 
 def test_metadata_covers_every_machine_and_host():
-    assert len(MACHINES) == 9
+    assert len(MACHINES) == 10
     assert set(MACHINES) == set(X86) | set(ARM)
     assert ARCH_MACHINES == {"x86": X86, "arm": ARM}
     assert set(host_of(machine) for machine in MACHINES) == {
@@ -58,6 +59,7 @@ def test_metadata_covers_every_machine_and_host():
         "arm_edge_heterogeneous",
         "magi_tp",
         "magi_desktop",
+        "wankui_desktop",
     }
 
 
